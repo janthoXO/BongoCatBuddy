@@ -258,16 +258,28 @@ fn open_menu(app: AppHandle) -> Result<(), String> {
     show_menu(&app, false).map_err(|e| e.to_string())
 }
 
-/// Opens a chest ("cosmetic" or "emote") for CHEST_PRICE taps, or for free when another
-/// player gifted it (they paid). Returns the item won; `fresh` = we didn't own one before.
-#[derive(Serialize)]
+/// An item out of a chest; `fresh` = we didn't own one before.
+#[derive(Debug, PartialEq, Serialize)]
 struct Won {
     id: Def,
     fresh: bool,
 }
 
+/// The items in a chest's exchange `result`, without the tokens that come back with it.
+/// Can be several: events add a consumable to every chest. `before` = our stacks before it.
+fn chest_items(result: &[Stack], before: &[Stack]) -> Vec<Won> {
+    result
+        .iter()
+        .map(|s| s.def)
+        .filter(|d| ![CHEST_TOKEN, EMOTE_CHEST_TOKEN, ACHIEVEMENT_TOKEN, MANUAL_TOKEN].contains(d))
+        .map(|id| Won { id, fresh: inventory::count(before, id) == 0 })
+        .collect()
+}
+
+/// Opens a chest ("cosmetic" or "emote") for CHEST_PRICE taps, or for free when another
+/// player gifted it (they paid). Returns the items won.
 #[tauri::command]
-async fn open_chest(app: AppHandle, kind: String, gift: Option<bool>) -> Result<Won, String> {
+async fn open_chest(app: AppHandle, kind: String, gift: Option<bool>) -> Result<Vec<Won>, String> {
     let gift = gift.unwrap_or(false);
     blocking(app, move |app, sh| {
         let (recipe, token) = match kind.as_str() {
@@ -286,18 +298,19 @@ async fn open_chest(app: AppHandle, kind: String, gift: Option<bool>) -> Result<
         log::info!("open {kind} chest: recipe {recipe}, inputs {inputs:?}");
         let result = inventory::exchange(recipe, &inputs);
         exchanged(app, sh, &inputs, &result);
-        let won = result?
-            .iter()
-            .map(|s| s.def)
-            .find(|d| ![CHEST_TOKEN, EMOTE_CHEST_TOKEN, ACHIEVEMENT_TOKEN, MANUAL_TOKEN].contains(d))
-            .ok_or("The chest was empty")?;
+        // `stacks` is from before the exchange (the inventory event already went out, so the UI can't tell)
+        let won = chest_items(&result?, &stacks);
+        if won.is_empty() {
+            return Err("The chest was empty".into());
+        }
         // Like the game: taps are only spent once Steam confirmed the exchange.
         if !gift {
             spend(app, sh, CHEST_PRICE);
         }
-        bump_stat(sh, "TotalItems");
-        // `stacks` is from before the exchange (the inventory event already went out, so the UI can't tell)
-        Ok(Won { id: won, fresh: !stacks.iter().any(|s| s.def == won && s.qty > 0) })
+        for _ in &won {
+            bump_stat(sh, "TotalItems");
+        }
+        Ok(won)
     })
     .await
 }
@@ -950,4 +963,18 @@ fn background(
         Ok(_) => {}
         Err(e) => log::warn!("inventory job failed: {e}"),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chest_gives_every_item() {
+        let s = |def| Stack { instance: def as u64, def, qty: 1 };
+        // event chest: consumable and cosmetic, plus the helper tokens that come back
+        let result = [s(1850), s(MANUAL_TOKEN), s(21), s(ACHIEVEMENT_TOKEN), s(CHEST_TOKEN)];
+        assert_eq!(chest_items(&result, &[s(1850)]), [Won { id: 1850, fresh: false }, Won { id: 21, fresh: true }]);
+        assert!(chest_items(&[s(MANUAL_TOKEN)], &[]).is_empty());
+    }
 }

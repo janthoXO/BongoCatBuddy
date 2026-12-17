@@ -17,7 +17,7 @@ export default function Chest({
   kind: "cosmetic" | "emote";
   tokens: number | null;
   score: number | null;
-  onWon: (won: Won) => void;
+  onWon: (won: Won[]) => void;
   onReady: (ready: boolean) => void;
   gift: number;
   compact: boolean;
@@ -35,7 +35,7 @@ export default function Chest({
   const open = async (gift: boolean) => {
     setBusy(true);
     try {
-      onWon(await invoke<Won>("open_chest", { kind, gift }));
+      onWon(await invoke<Won[]>("open_chest", { kind, gift }));
       setFx((n) => n + 1);
       setTimeout(() => setFx(0), 1200);
     } catch (e) {

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Heart, Menu, MessageCircle, PawPrint } from "lucide-react";
-import { useItems, COSMETICS, isCosmetic, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, showItem, type Item } from "@/lib/items";
+import { useItems, COSMETICS, isCosmetic, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Item } from "@/lib/items";
 import { MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
 import Chest, { type Won } from "./Chest";
 import { Tag, TAG_CHANGED, type TagEvent } from "./Tag";
@@ -10,7 +10,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CatFigure, FIGURE_W, figureH } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
-import { CH, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, remoteLayout, useLobby, type Member } from "@/lib/lobby";
+import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, useLobby, type Member, type Target } from "@/lib/lobby";
+import { randomOutfit } from "@/lib/outfit";
+import { Aim, Effects, type Shot } from "./Effects";
 import { RemoteCat } from "./RemoteCat";
 import { maskOf, onMask } from "@/lib/mask";
 
@@ -152,6 +154,7 @@ function occupied(box: HTMLElement): Rect | null {
 
 type Particle = { k: number; item: Item };
 type Popup = { k: number } & Won;
+const MAX_SHOTS = 30; // rockets and snowballs in the air; more drop the oldest
 
 export default function Overlay() {
   const [prefs, update] = usePrefs();
@@ -178,6 +181,11 @@ export default function Overlay() {
   const [reach, setReach] = useState(0);
   const dragged = useRef(false);
   const [particles, setParticles] = useState<Particle[]>([]);
+  const [shots, setShots] = useState<Shot[]>([]);
+  // aiming a snowball, with how many are left to throw
+  const [aim, setAim] = useState<{ item: Item; left: number } | null>(null);
+  // snowball hits on other cats, by steam id
+  const [hits, setHits] = useState<Record<string, number>>({});
   const [queue, setQueue] = useState<Popup[]>([]);
   const lobby = useLobby();
   const [chestReady, setChestReady] = useState({ cosmetic: false, emote: false });
@@ -285,7 +293,9 @@ export default function Overlay() {
     const y = Math.max(S.top, r.y);
     return { x, y, w: Math.min(S.w, r.x + r.w) - x, h: Math.min(S.h, r.y + r.h) - y };
   };
-  const want = fit(drag ? { x: 0, y: 0, w: S.w, h: S.h } : tight);
+  // Rockets and snowballs fly over the whole screen: the window covers it that long, like in a drag.
+  const full = !!drag || !!aim || shots.length > 0;
+  const want = fit(full ? { x: 0, y: 0, w: S.w, h: S.h } : tight);
   const wantKey = [want.x, want.y, want.w, want.h].map(Math.round).join();
   useEffect(() => {
     if (!screen || nativeFrom) return;
@@ -297,7 +307,7 @@ export default function Overlay() {
   }, [wantKey, screen, nativeFrom]);
   const [ox, oy] = win ? [win.x, win.y] : [want.x, want.y];
 
-  const wholeWindow = placed.length === 0;
+  const wholeWindow = placed.length === 0 && !full;
   const startWindowDrag = (e: React.PointerEvent) => {
     if (e.button !== 0 || !win) return;
     setNativeFrom(win);
@@ -392,10 +402,11 @@ export default function Overlay() {
     if (JSON.stringify(shown) !== JSON.stringify(occ)) setOcc(shown);
     const low = Math.ceil(oy + Math.max(0, ...[...document.querySelectorAll("[data-extent]")].map((el) => el.getBoundingClientRect().bottom)));
     if (low !== reach) setReach(low);
-    const json = JSON.stringify([rects, solid, !!drag]);
+    const hold = !!drag || !!aim;
+    const json = JSON.stringify([rects, solid, hold]);
     if (json === lastHit.current) return;
     lastHit.current = json;
-    invoke("set_hit_rects", { rects, solid, hold: !!drag }).catch(() => {});
+    invoke("set_hit_rects", { rects, solid, hold }).catch(() => {});
   });
 
   // Multiplayer: what others see of us, and what they send us.
@@ -417,16 +428,21 @@ export default function Overlay() {
       invoke("lobby_join_id", { id: prefs.lastLobby }).catch(() => update({ lastLobby: undefined }));
   }, []);
   useEffect(() => {
+    if (!lobby) setAim(null);
     if (lobby && lobby.id !== prefs.lastLobby) update({ lastLobby: lobby.id });
   }, [lobby?.id]);
-  const live = useRef({ me: "", receivePats: true });
-  live.current = { me: lobby?.me ?? "", receivePats: prefs.receivePats };
+  const getSquished = () => {
+    setSquish(true);
+    setTimeout(() => setSquish(false), 700);
+  };
+  const shoot = (s: Omit<Shot, "k">) => setShots((all) => [...all, { ...s, k: ++seq.current }].slice(-MAX_SHOTS));
+  const live = useRef({ me: "", receivePats: true, catalog, shown: [] as string[] });
+  live.current = { me: lobby?.me ?? "", receivePats: prefs.receivePats, catalog, shown: others.map((m) => m.id) };
   useEffect(() => {
     const un = onLobbyMsg((m) => {
       const { me, receivePats } = live.current;
       if (m.channel === CH.pat && m.message === me && receivePats) {
-        setSquish(true);
-        setTimeout(() => setSquish(false), 700);
+        getSquished();
         const k = ++seq.current;
         setHearts((h) => [...h, k]);
         setTimeout(() => setHearts((h) => h.filter((x) => x !== k)), 1500);
@@ -435,6 +451,17 @@ export default function Overlay() {
         if (target === me) {
           const kind = type === "1" ? "emote" : "cosmetic";
           setGift((g) => ({ ...g, [kind]: g[kind] + 1 }));
+        }
+      } else if (m.channel === CH.emote) {
+        // the cat itself shows the other emotes (RemoteCat)
+        const { catalog, shown } = live.current;
+        const e = parseEmote(m.message);
+        const item = e && catalog?.get(e.id);
+        if (!item || !shown.includes(m.from)) return;
+        if (item.id === ROCKET) shoot({ item, from: m.from });
+        else if (item.id === SNOWBALL && e.to) {
+          const to = "cat" in e.to && e.to.cat === me ? { cat: "me" } : e.to;
+          if (!("cat" in to) || to.cat === "me" || shown.includes(to.cat)) shoot({ item, from: m.from, to });
         }
       }
     });
@@ -461,14 +488,7 @@ export default function Overlay() {
     const t = setInterval(() => {
       const { prefs: p, catalog: c } = outfit.current;
       if (!c) return;
-      const equipped = { ...p.equipped };
-      for (const slot of COSMETICS) {
-        const pool = [...c.values()].filter(
-          (i) => i.slot === slot && i.qty > 0 && i.id !== p.equipped[slot] && !p.hidden.includes(i.id) && (!p.randomFavorites || p.favorites.includes(i.id)),
-        );
-        if (pool.length) equipped[slot] = pool[Math.floor(Math.random() * pool.length)].id;
-      }
-      update({ equipped });
+      update({ equipped: randomOutfit(p, c) });
     }, prefs.randomOutfit * 60_000);
     return () => clearInterval(t);
   }, [prefs.randomOutfit]);
@@ -535,21 +555,35 @@ export default function Overlay() {
   }, []);
 
 
-  const onWon = ({ id, fresh }: Won) => {
-    setQueue((q) => [...q, { k: ++seq.current, id, fresh }]);
-    void lobbySend(CH.item, String(id));
-    const it = catalog?.get(id);
-    if (prefs.autoEquipDrops && it && isCosmetic(it.slot))
-      update({ equipped: { ...prefs.equipped, [it.slot]: id } });
+  const onWon = (won: Won[]) => {
+    // the cosmetic first, the consumable an event adds after it
+    const extra = (w: Won) => Number(catalog?.get(w.id)?.slot === "consumable");
+    const items = [...won].sort((a, b) => extra(a) - extra(b));
+    setQueue((q) => [...q, ...items.map((w) => ({ k: ++seq.current, ...w }))]);
+    const equipped = { ...prefs.equipped };
+    for (const { id } of items) {
+      void lobbySend(CH.item, String(id));
+      const slot = catalog?.get(id)?.slot ?? null;
+      if (isCosmetic(slot)) equipped[slot] = id;
+    }
+    if (prefs.autoEquipDrops) update({ equipped });
   };
   const head = queue[0];
   const won = head && (catalog?.get(head.id) ?? null);
 
-  const useEmote = (item: Item) => {
-    const k = ++seq.current;
-    setParticles((p) => [...p, { k, item }]);
-    setTimeout(() => setParticles((p) => p.filter((x) => x.k !== k)), 1500);
-    void lobbySend(CH.emote, String(item.id));
+  const useEmote = (item: Item, to?: Target) => {
+    if (item.slot === "consumable" && !lobby) return; // would be used up with nobody to see it
+    if (item.id === SNOWBALL && !to) {
+      void getCurrentWindow().setFocus().catch(() => {}); // mouse moves and Escape need it
+      return setAim({ item, left: item.qty }); // thrown from there
+    }
+    if (item.id === ROCKET || to) shoot({ item, from: "me", to });
+    else {
+      const k = ++seq.current;
+      setParticles((p) => [...p, { k, item }]);
+      setTimeout(() => setParticles((p) => p.filter((x) => x.k !== k)), 1500);
+    }
+    void lobbySend(CH.emote, to ? formatThrow(item.id, to) : String(item.id));
     invoke("use_emote", { def: item.id }).catch((e) => {
       setFlash(String(e));
       setTimeout(() => setFlash(null), 3000);
@@ -564,7 +598,7 @@ export default function Overlay() {
   const notice = flash ?? error;
   const openMenu = () => void invoke("open_menu").catch(() => {});
   const hovered = hover === "me" || hover === "tag:me" || drag?.id === "me";
-  const wheel = hovered && !drag;
+  const wheel = hovered && !drag && !aim;
   const showOnHover = hovered ? "" : "opacity-0";
   // What the score tag turns into for a while: typing, else a new item, else what we said.
   const event: TagEvent | null = typing
@@ -671,6 +705,7 @@ export default function Overlay() {
       </button>
     </>
   );
+  const scene = { cats: Object.fromEntries(figs.map((f) => [f.id, f])), screen: S };
   const cx = me[0] - ox + L.w / 2;
   const room = Math.min(cx, (win?.w ?? want.w) - cx);
   // Tags stack by height on screen: a tag grown into an event lies over the cat below it.
@@ -701,6 +736,7 @@ export default function Overlay() {
           }
           chestsRight={x + r.w / 2 < S.w / 2}
           z={z[m.id]}
+          hits={hits[m.id] ?? 0}
           x={x - ox}
           y={y - oy}
           drag={free ? { onPointerDown: startDrag(m.id, base, r.w, r.h, fig), wasDragged: () => dragged.current } : undefined}
@@ -720,12 +756,13 @@ export default function Overlay() {
                 <button
                   key={it.id}
                   type="button"
-                  title={it.name}
+                  title={it.slot === "consumable" && !lobby ? `${it.name}: only in a lobby` : it.name}
+                  disabled={it.slot === "consumable" && !lobby}
                   onClick={(e) => {
                     e.stopPropagation();
                     useEmote(it);
                   }}
-                  className="pointer-events-auto relative flex size-6 items-center justify-center rounded-full hover:bg-accent"
+                  className="pointer-events-auto relative flex size-6 items-center justify-center rounded-full hover:bg-accent disabled:opacity-40"
                 >
                   <img src={iconUrl(it)} draggable={false} className="size-4 object-contain" />
                   {it.slot === "consumable" && (
@@ -811,6 +848,27 @@ export default function Overlay() {
             </p>
           )}
         </div>
+      </div>
+
+      {/* the screen, whatever part of it the window covers */}
+      <div className="pointer-events-none absolute z-60" style={{ left: -ox, top: -oy, width: S.w, height: S.h }}>
+        <Effects
+          shots={shots}
+          {...scene}
+          onHit={(id) => (id === "me" ? getSquished() : setHits((h) => ({ ...h, [id]: (h[id] ?? 0) + 1 })))}
+          onDone={(k) => setShots((all) => all.filter((s) => s.k !== k))}
+        />
+        {aim && (
+          <Aim
+            {...aim}
+            {...scene}
+            onCancel={() => setAim(null)}
+            onThrow={(to) => {
+              useEmote(aim.item, to);
+              setAim(aim.left > 1 ? { ...aim, left: aim.left - 1 } : null);
+            }}
+          />
+        )}
       </div>
     </main>
   );

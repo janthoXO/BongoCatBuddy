@@ -113,7 +113,7 @@ export function Settings() {
               </SelectContent>
             </Select>
           </Row>
-          {prefs.randomOutfit > 0 && <Toggle label="Only favorites" checked={prefs.randomFavorites} onChange={set("randomFavorites")} />}
+          <Toggle label="Random outfit: only favorites" checked={prefs.randomFavorites} onChange={set("randomFavorites")} />
         </Section>
 
         <Section title="Multiplayer" footer="Drag players in the Lobby tab to set their order.">

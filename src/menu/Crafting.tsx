@@ -6,14 +6,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { Switch } from "@/components/ui/switch";
 import { CRAFT_INPUT, CRAFT_RECIPES, useItems, type Item, type Quality } from "@/lib/items";
-import { usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, QualityDot, qualityBadge, tint } from "./ItemIcon";
 
@@ -23,7 +20,6 @@ const QUALITY_OPTIONS: Quality[] = ["common", "uncommon", "rare", "epic"];
 
 export function Crafting() {
   const { catalog, owned } = useItems();
-  const [prefs, update] = usePrefs();
   const [group, setGroup] = useState<Group>("cosmetics");
   const [quality, setQuality] = useState<Quality>("common");
   const [slotted, setSlotted] = useState<Record<number, number>>({});
@@ -33,16 +29,9 @@ export function Crafting() {
   const candidates = useMemo(
     () =>
       (owned ?? [])
-        .filter(
-          (i) =>
-            i.craftGroup === group &&
-            i.craftQuality === quality &&
-            i.qty > 1 &&
-            (prefs.craftAllowFavorites || !prefs.favorites.includes(i.id)) &&
-            !(prefs.craftExcludeEvent && i.event),
-        )
+        .filter((i) => i.craftGroup === group && i.craftQuality === quality && i.qty > 1)
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [owned, group, quality, prefs.craftAllowFavorites, prefs.craftExcludeEvent, prefs.favorites],
+    [owned, group, quality],
   );
 
   if (!owned || !catalog) {
@@ -57,19 +46,24 @@ export function Crafting() {
   // only count what is still a valid candidate (and still owned)
   const amount = (i: Item) => Math.min(slotted[i.id] ?? 0, i.qty - 1);
   const total = candidates.reduce((s, i) => s + amount(i), 0);
-  const exchanges = Math.floor(total / CRAFT_INPUT);
-  const set = (i: Item, n: number) => setSlotted((s) => ({ ...s, [i.id]: Math.max(0, Math.min(i.qty - 1, n)) }));
+  // one exchange at a time: at most CRAFT_INPUT in total
+  const set = (i: Item, n: number) =>
+    setSlotted((s) => ({ ...s, [i.id]: Math.max(0, Math.min(i.qty - 1, CRAFT_INPUT - (total - amount(i)), n)) }));
+  const fill = () => {
+    let room = CRAFT_INPUT - total;
+    const next = { ...slotted };
+    for (const i of candidates) {
+      const add = Math.min(i.qty - 1 - amount(i), room);
+      next[i.id] = amount(i) + add;
+      room -= add;
+    }
+    setSlotted(next);
+  };
   const recipe = CRAFT_RECIPES[group][quality];
 
   async function exchange() {
     if (recipe === undefined) return;
-    let left = exchanges * CRAFT_INPUT;
-    const items: [number, number][] = [];
-    for (const i of candidates) {
-      const n = Math.min(amount(i), left);
-      if (n > 0) items.push([i.id, n]);
-      left -= n;
-    }
+    const items = candidates.filter((i) => amount(i) > 0).map((i): [number, number] => [i.id, amount(i)]);
     setRunning(true);
     try {
       const ids = await invoke<number[]>("craft", { recipe, items });
@@ -84,18 +78,10 @@ export function Crafting() {
 
   const dupes = (q: Quality) =>
     (owned ?? [])
-      .filter(
-        (i) =>
-          i.craftGroup === group &&
-          i.craftQuality === q &&
-          (prefs.craftAllowFavorites || !prefs.favorites.includes(i.id)) &&
-          !(prefs.craftExcludeEvent && i.event),
-      )
+      .filter((i) => i.craftGroup === group && i.craftQuality === q)
       .reduce((s, i) => s + i.qty - 1, 0);
-  // icons of the items in the current batch of 10
+  // one icon per slotted item
   const units = candidates.flatMap((i) => Array<Item>(amount(i)).fill(i));
-  const filled = total === 0 ? 0 : total % CRAFT_INPUT || CRAFT_INPUT;
-  const batch = units.slice(Math.max(0, total - filled), total);
   const tabCls =
     "h-7 flex-1 gap-1.5 rounded-md px-3 text-sm capitalize text-foreground/70 after:hidden data-active:bg-card data-active:text-foreground data-active:shadow-sm";
 
@@ -158,7 +144,7 @@ export function Crafting() {
                     <MinusIcon />
                   </Button>
                   <span className="w-6 text-center text-sm font-semibold tabular-nums">{amount(i)}</span>
-                  <Button size="icon-sm" variant="ghost" className="rounded-full" aria-label="More" disabled={amount(i) >= i.qty - 1} onClick={() => set(i, amount(i) + 1)}>
+                  <Button size="icon-sm" variant="ghost" className="rounded-full" aria-label="More" disabled={amount(i) >= i.qty - 1 || total >= CRAFT_INPUT} onClick={() => set(i, amount(i) + 1)}>
                     <PlusIcon />
                   </Button>
                 </div>
@@ -169,32 +155,36 @@ export function Crafting() {
       </ScrollArea>
 
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-1" role="img" aria-label={`${filled} of ${CRAFT_INPUT} slots filled`}>
+        <div className="flex items-center gap-1" role="group" aria-label={`${total} of ${CRAFT_INPUT} slots filled`}>
           {Array.from({ length: CRAFT_INPUT }, (_, n) => {
-            const it = batch[n];
-            return (
-              <span
+            const it = units[n];
+            const cls = "flex size-6 items-center justify-center overflow-hidden rounded-full border transition-colors";
+            return it ? (
+              <button
                 key={n}
-                className={cn(
-                  "flex size-6 items-center justify-center overflow-hidden rounded-full border transition-colors",
-                  it ? "bg-card" : "border-dashed border-border bg-muted/60",
-                )}
+                type="button"
+                title={`Remove ${it.name}`}
+                aria-label={`Remove ${it.name}`}
+                className={cn(cls, "bg-card hover:border-destructive hover:bg-destructive/10 focus-visible:border-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+                onClick={() => set(it, amount(it) - 1)}
               >
-                {it && <ItemIcon item={it} className="size-5" />}
-              </span>
+                <ItemIcon key={it.id} item={it} className="size-5" />
+              </button>
+            ) : (
+              <span key={n} className={cn(cls, "border-dashed border-border bg-muted/60")} />
             );
           })}
         </div>
         <span className="text-sm font-semibold tabular-nums">
-          {filled}/{CRAFT_INPUT}
+          {total}/{CRAFT_INPUT}
         </span>
-        {exchanges > 1 && <Badge className="tabular-nums">×{exchanges} exchanges</Badge>}
       </div>
       <div className="flex items-center gap-2">
         <Button
           variant="secondary"
           className="h-9 rounded-lg px-4"
-          onClick={() => setSlotted(Object.fromEntries(candidates.map((i) => [i.id, i.qty - 1])))}
+          disabled={total >= CRAFT_INPUT || candidates.every((i) => amount(i) >= i.qty - 1)}
+          onClick={fill}
         >
           Fill duplicates
         </Button>
@@ -203,23 +193,12 @@ export function Crafting() {
         </Button>
         <Button
           className="ml-auto h-10 rounded-lg px-6 text-base"
-          disabled={exchanges === 0 || running || recipe === undefined}
+          disabled={total !== CRAFT_INPUT || running || recipe === undefined}
           onClick={exchange}
         >
           {running && <Spinner data-icon="inline-start" />}
-          Exchange{exchanges > 0 ? ` ×${exchanges}` : ""}
+          Exchange
         </Button>
-      </div>
-
-      <div className="flex items-center gap-4">
-        <Label className="gap-2 text-sm font-normal">
-          <Switch checked={prefs.craftAllowFavorites} onCheckedChange={(v) => update({ craftAllowFavorites: v })} />
-          Include favorites
-        </Label>
-        <Label className="gap-2 text-sm font-normal">
-          <Switch checked={!prefs.craftExcludeEvent} onCheckedChange={(v) => update({ craftExcludeEvent: !v })} />
-          Include event items
-        </Label>
       </div>
 
       <Dialog open={won.length > 0} onOpenChange={(o) => !o && setWon([])}>

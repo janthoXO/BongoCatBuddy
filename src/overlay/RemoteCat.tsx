@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Gift, Heart, Smile } from "lucide-react";
-import { iconUrl, QUALITY_COLORS, CHEST_PRICE, type Item } from "@/lib/items";
+import { iconUrl, QUALITY_COLORS, CHEST_PRICE, ROCKET, SNOWBALL, type Item } from "@/lib/items";
 import type { Prefs } from "@/lib/prefs";
-import { CH, MAX_SPEECH, lobbySend, onLobbyMsg, outfitOf, remoteLayout, type Member } from "@/lib/lobby";
+import { CH, MAX_SPEECH, lobbySend, onLobbyMsg, outfitOf, parseEmote, remoteLayout, type Member } from "@/lib/lobby";
 import { CatFigure } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
 import { Tag, type TagEvent } from "./Tag";
 
 const HIT_MS = 100;
+const AFK_MS = 120_000; // no taps for this long: away, like the game
 type Kind = "cosmetic" | "emote";
 
 export function RemoteCat({
@@ -24,6 +25,7 @@ export function RemoteCat({
   z,
   tagHeld,
   room,
+  hits,
   drag,
 }: {
   member: Member;
@@ -45,6 +47,8 @@ export function RemoteCat({
   tagHeld: boolean;
   /** px from the name tag's middle to the overlay window's nearer edge (see Tag) */
   room: number;
+  /** snowballs that hit this cat so far; each squishes it */
+  hits: number;
   /** free layout: start dragging on pointer down; `wasDragged()` is true right after a drag so the click is not a pat */
   drag?: { onPointerDown: (e: React.PointerEvent) => void; wasDragged: () => boolean };
 }) {
@@ -60,6 +64,8 @@ export function RemoteCat({
   const [hidden, setHidden] = useState({ cosmetic: false, emote: false });
   const [fx, setFx] = useState<Kind | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [afk, setAfk] = useState(false);
+  const idle = useRef(0);
   const wasLeft = useRef(false);
   const punching = useRef({ left: false, right: false });
   const seq = useRef(0);
@@ -82,6 +88,20 @@ export function RemoteCat({
     );
 
   useEffect(() => {
+    if (hits) doSquish();
+  }, [hits]);
+
+  const awake = () => {
+    setAfk(false);
+    clearTimeout(idle.current);
+    idle.current = setTimeout(() => setAfk(true), AFK_MS);
+  };
+  useEffect(() => {
+    awake();
+    return () => clearTimeout(idle.current);
+  }, [id]);
+
+  useEffect(() => {
     const punch = (side: "left" | "right") => {
       if (punching.current[side]) return;
       punching.current[side] = true;
@@ -99,11 +119,12 @@ export function RemoteCat({
       }
       if (m.from !== id) return;
       if (m.channel === CH.taps) {
+        awake();
         punch(wasLeft.current ? "right" : "left");
         wasLeft.current = !wasLeft.current;
       } else if (m.channel === CH.emote) {
-        const item = catalog?.get(Number(m.message));
-        if (!item) return;
+        const item = catalog?.get(parseEmote(m.message)?.id ?? -1);
+        if (!item || item.id === ROCKET || item.id === SNOWBALL) return; // those fly over the screen (Overlay)
         const k = ++seq.current;
         setParticles((p) => [...p, { k, item }]);
         setTimeout(() => setParticles((p) => p.filter((x) => x.k !== k)), 1500);
@@ -241,6 +262,12 @@ export function RemoteCat({
           />
         </div>
       </div>
+
+      {afk && (
+        <span className="snooze pointer-events-none absolute z-30 text-xl" style={{ left: L.w / 2 + 12 * L.u, top: L.top + L.figH * 0.28 }}>
+          💤
+        </span>
+      )}
 
       {particles.map((p) => (
         <EmoteParticle key={p.k} item={p.item} left={L.w / 2 - 32} top={L.top - 20} />

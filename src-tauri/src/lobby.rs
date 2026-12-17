@@ -1,5 +1,5 @@
 //! Steam lobbies, wired exactly like the game so both clients see each other:
-//! lobby data `LOBBY_NAME`, `LOBBYCODE`, `PRIVATE_LOBBY`, `z_heathenMode`, member data
+//! lobby data `LOBBY_NAME`, `LOBBYCODE`, `HIDE_LOBBY_CODE`, `PRIVATE_LOBBY`, `z_heathenMode`, member data
 //! `hat`, `skin`, `bongos`, `chest_ready`, `emote_chest_ready`, the ownership proof
 //! (`item_proof_*`, see `publish_proof`), and chat messages that are UTF-8 JSON
 //! `{"Channel":n,"Message":"..."}`.
@@ -89,6 +89,8 @@ pub struct Member {
 pub struct State {
     id: String,
     code: String,
+    /// the host hides the code from members (we get an empty `code` then, unless we own it)
+    code_hidden: bool,
     name: String,
     /// 0 private, 1 friends only, 2 public
     visibility: u8,
@@ -164,12 +166,15 @@ fn state(c: &Client, lobby: &Lobby) -> Option<State> {
     let me = c.user().steam_id();
     let flag = |u, k| member_data(c, id, u, k).as_deref() == Some("true");
     let num = |u, k| member_data(c, id, u, k).and_then(|v| v.parse().ok()).filter(|&v: &i32| v >= 0);
+    let owner = mm.lobby_owner(id) == me;
+    let code_hidden = data(c, id, "HIDE_LOBBY_CODE").as_deref() == Some("True");
     Some(State {
         id: id.raw().to_string(),
-        code: code(c, id),
+        code: if code_hidden && !owner { String::new() } else { code(c, id) },
+        code_hidden,
         name: data(c, id, "LOBBY_NAME").unwrap_or_default(),
         visibility: data(c, id, "PRIVATE_LOBBY").and_then(|v| v.parse().ok()).unwrap_or(0),
-        owner: mm.lobby_owner(id) == me,
+        owner,
         me: me.raw().to_string(),
         members: mm
             .lobby_members(id)
@@ -432,11 +437,24 @@ pub async fn get_lobby(app: AppHandle) -> Result<Option<State>, String> {
 
 /// Creates a lobby (visibility 0 private, 1 friends, 2 public), optionally under a custom code.
 #[tauri::command]
-pub async fn lobby_create(app: AppHandle, visibility: u8, code: Option<String>) -> Result<(), String> {
-    run(app, move |c, l| create(c, l, visibility, code).map(drop)).await
+pub async fn lobby_create(
+    app: AppHandle,
+    visibility: u8,
+    code: Option<String>,
+    name: Option<String>,
+    hide_code: bool,
+) -> Result<(), String> {
+    run(app, move |c, l| create(c, l, visibility, code, name, hide_code).map(drop)).await
 }
 
-fn create(c: &Client, l: &Lobby, visibility: u8, code: Option<String>) -> Result<LobbyId, String> {
+fn create(
+    c: &Client,
+    l: &Lobby,
+    visibility: u8,
+    code: Option<String>,
+    name: Option<String>,
+    hide_code: bool,
+) -> Result<LobbyId, String> {
     let ty = lobby_type(visibility)?;
     let code = code.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     if let Some(code) = &code {
@@ -462,7 +480,9 @@ fn create(c: &Client, l: &Lobby, visibility: u8, code: Option<String>) -> Result
     .map_err(|e| e.to_string())?;
     mm.set_lobby_data(id, "PRIVATE_LOBBY", &visibility.to_string());
     mm.set_lobby_data(id, "z_heathenMode", "General");
-    mm.set_lobby_data(id, "LOBBY_NAME", &format!("{}'s Lobby", c.friends().name()));
+    let name = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    mm.set_lobby_data(id, "LOBBY_NAME", &name.unwrap_or_else(|| format!("{}'s Lobby", c.friends().name())));
+    mm.set_lobby_data(id, "HIDE_LOBBY_CODE", if hide_code { "True" } else { "False" });
     if let Some(code) = &code {
         mm.set_lobby_data(id, "LOBBYCODE", code);
     }
@@ -563,9 +583,14 @@ pub async fn lobby_send(app: AppHandle, channel: i32, message: String) -> Result
     run(app, move |c, l| Ok(send_current(c, l, channel, &message))).await
 }
 
-/// Owner only: lobby name and visibility.
+/// Owner only: lobby name, visibility and whether members see the code.
 #[tauri::command]
-pub async fn lobby_configure(app: AppHandle, name: Option<String>, visibility: Option<u8>) -> Result<(), String> {
+pub async fn lobby_configure(
+    app: AppHandle,
+    name: Option<String>,
+    visibility: Option<u8>,
+    hide_code: Option<bool>,
+) -> Result<(), String> {
     run(app, move |c, l| {
         let id = l.current().ok_or("Not in a lobby")?;
         let mm = c.matchmaking();
@@ -574,6 +599,9 @@ pub async fn lobby_configure(app: AppHandle, name: Option<String>, visibility: O
         }
         if let Some(name) = name.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
             mm.set_lobby_data(id, "LOBBY_NAME", &name);
+        }
+        if let Some(h) = hide_code {
+            mm.set_lobby_data(id, "HIDE_LOBBY_CODE", if h { "True" } else { "False" });
         }
         if let Some(v) = visibility {
             let ty = match lobby_type(v)? {
@@ -622,12 +650,17 @@ pub async fn lobby_friends(app: AppHandle) -> Result<Vec<Friend>, String> {
 
 /// Invites a friend to our lobby, creating a friends-only one when we are in none. Returns the lobby id.
 #[tauri::command]
-pub async fn lobby_invite(app: AppHandle, friend: String) -> Result<String, String> {
+pub async fn lobby_invite(
+    app: AppHandle,
+    friend: String,
+    name: Option<String>,
+    hide_code: bool,
+) -> Result<String, String> {
     run(app, move |c, l| {
         let friend: u64 = friend.parse().map_err(|_| "bad friend id")?;
         let id = match l.current() {
             Some(id) => id,
-            None => create(c, l, 1, None)?,
+            None => create(c, l, 1, None, name, hide_code)?,
         };
         // not wrapped by the steamworks crate
         let ok = unsafe {

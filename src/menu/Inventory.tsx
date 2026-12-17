@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BanIcon, CheckIcon, EyeIcon, EyeOffIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
+import { BanIcon, CheckIcon, DicesIcon, EyeIcon, EyeOffIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
 import { CatFigure } from "@/components/CatFigure";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { QUALITIES, QUALITY_COLORS, artUrl, isCosmetic, useItems, type Cosmetic, type Item, type Quality } from "@/lib/items";
+import { randomOutfit } from "@/lib/outfit";
 import { MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, qualityBadge, tint } from "./ItemIcon";
@@ -46,7 +47,7 @@ const segment =
 
 /** `focus`: an item to select and scroll to (from the overlay), once per `k`. */
 export function Inventory({ focus }: { focus?: { id: number; k: number } | null }) {
-  const { owned } = useItems();
+  const { owned, catalog } = useItems();
   const [prefs, update] = usePrefs();
   const [category, setCategory] = useState<Category>("hat");
   const [showHidden, setShowHidden] = useState(false);
@@ -140,7 +141,7 @@ export function Inventory({ focus }: { focus?: { id: number; k: number } | null 
               <SearchIcon />
             </InputGroupAddon>
             <InputGroupInput
-              placeholder="Search items"
+              placeholder="Search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search items"
@@ -170,6 +171,22 @@ export function Inventory({ focus }: { focus?: { id: number; k: number } | null 
               </Tooltip>
             ))}
           </ToggleGroup>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  disabled={!catalog}
+                  onClick={() => catalog && update({ equipped: randomOutfit(prefs, catalog) })}
+                  aria-label="Random outfit"
+                  className="size-9 rounded-lg bg-card"
+                />
+              }
+            >
+              <DicesIcon />
+            </TooltipTrigger>
+            <TooltipContent>Random outfit</TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               render={

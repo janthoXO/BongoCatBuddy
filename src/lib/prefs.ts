@@ -17,14 +17,14 @@ export type Prefs = {
   randomOutfit: number;
   /** random outfits only use favorites */
   randomFavorites: boolean;
-  /** crafting may auto-slot favorite items */
-  craftAllowFavorites: boolean;
-  /** crafting never auto-slots event items */
-  craftExcludeEvent: boolean;
   /** rejoin the last lobby on start */
   joinLastLobby: boolean;
   /** raw id of the lobby we were in when the app closed */
   lastLobby?: string;
+  /** name for lobbies we create; none = "<name>'s Lobby" */
+  lobbyName?: string;
+  /** lobbies we create hide their code from members */
+  hideLobbyCode: boolean;
   /** "row"/"column": other players' cats line up beside / above-below ours and follow it; "free": each is dragged on its own */
   catLayout: "row" | "column" | "free";
   /** at most this many other cats are shown, within MAX_CATS */
@@ -69,9 +69,8 @@ const DEFAULTS: Prefs = {
   autoEquipDrops: false,
   randomOutfit: 0,
   randomFavorites: false,
-  craftAllowFavorites: false,
-  craftExcludeEvent: true,
   joinLastLobby: true,
+  hideLobbyCode: false,
   catLayout: "row",
   maxCats: 8,
   multiplayerPopups: true,

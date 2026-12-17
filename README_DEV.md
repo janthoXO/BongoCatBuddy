@@ -35,7 +35,7 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 
 `src/`
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
-- `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`. Transparent cat window.
+- `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`, `Effects.tsx` (rockets, snowballs). Transparent cat window.
 - `menu/` - `Menu.tsx` tabs: `Inventory`, `Crafting`, `Lobby`, `Settings`. Window `menu` is a tray panel (380x600, no decorations), see below.
 - `lib/` - `prefs.ts` (settings, saved in localStorage, broadcast to all windows by "prefs" event), `lobby.ts` (protocol, channels), `items.ts`.
 - `components/` - `CatFigure.tsx`, `EmoteParticle.tsx`, `ui/` (shadcn).
@@ -81,6 +81,7 @@ Minimal, system-like, not gamified. Tokens in `src/index.css`: system font, neut
   - Row/column spots (`lineSpots`): other cats line up from ours. A line grows first toward the side of the screen with more room, then from our cat toward the other side. A full line wraps to the next line, also toward more room. Its first cat sits level with ours, then it grows the same way.
   - Order of other cats (row/column spots, and which ones `maxCats` keeps): tracked ones, then the rest by steam id (a joiner squeezes in at their place, may push the last out of `maxCats`), changed by dragging players in the Lobby tab (pointer events, not HTML5 drag: Tauri file drop eats that on Windows). `catOrder` pref = one list of steam ids, the tracked players, always on top in that order. A drop tracks the dragged player plus every untracked one between the tracked ones and its new spot; untracked ones it passed below that stay untracked (`ordered` / `moveCat` in `lobby.ts`). A tracked player who rejoins gets their place back.
   - Snap (PowerPoint-style, `snap` in `Overlay.tsx`): box onto screen edges/center, cat art onto other cats' edges/centers, within 8 px. In-window drags snap live (row/column: screen only); native drags snap on release (screen only). Alt/Option held = no snap (`mouse-up` payload carries Alt for native drags).
+- Rockets and snowballs (`Effects.tsx`, item ids `ROCKET` / `SNOWBALL` in `items.ts`) fly over the whole screen: window stretched to screen while any is in the air or while aiming, then shrunk. Aiming takes the mouse everywhere (`hold`), until right click, Escape, blur or none left. Only in a lobby: consumables are used up. Other emotes still float up in the cat's box.
 - Why: moving window left/top edge while webview repaints makes cats jump 1-2 frames on macOS (measured). Native drag avoids it.
 - Why small window: full-screen transparent window costs graphics memory.
 
@@ -101,6 +102,7 @@ Lobby data:
 |---|---|
 | `LOBBY_NAME` | name |
 | `LOBBYCODE` | custom code, 5-12 chars |
+| `HIDE_LOBBY_CODE` | `"True"` / `"False"`, owner only; `True` = members don't show the code |
 | `PRIVATE_LOBBY` | 0 private, 1 friends, 2 public |
 | `z_heathenMode` | `"General"` |
 | `LobbyClosed` | set = closed, hidden from list |
@@ -126,9 +128,12 @@ Chat: UTF-8 JSON `{"Channel":n,"Message":"..."}`.
 | 3 | speech | text (max 100 chars in UI) |
 | 4 | open chest | `target:0\|1` (0 cosmetic, 1 emote). Sender paid 1000 taps, receiver opens ready chest free |
 | 5 | got item | item def id |
-| 6 | emote | emote def id |
+| 6 | emote | emote def id. Snowball (1850): `id:<target steam id>` or `id:<x>:<y>`, fractions of the screen, y from the bottom |
 | 7 | reset leaderboard | - |
 | 8 | pat | `target` steam id |
+
+Chests can give several items (events add a consumable): `open_chest` returns all, each goes out on channel 5.
+No taps (channel 2) from a player for 2 min = away, their cat shows 💤 (`AFK_MS` in `RemoteCat.tsx`, same time as the game).
 
 Rest:
 - Lobby code = base59 of lobby id, alphabet `0123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz`. Or custom `LOBBYCODE`.
