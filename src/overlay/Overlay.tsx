@@ -12,7 +12,7 @@ import { CatFigure, FIGURE_W, figureH } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
 import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, useLobby, type Member, type Target } from "@/lib/lobby";
 import { randomOutfit } from "@/lib/outfit";
-import { Aim, Effects, type Shot } from "./Effects";
+import { Effects, Held, targetAt, type Point, type Shot } from "./Effects";
 import { RemoteCat } from "./RemoteCat";
 import { maskOf, onMask } from "@/lib/mask";
 
@@ -182,8 +182,10 @@ export default function Overlay() {
   const dragged = useRef(false);
   const [particles, setParticles] = useState<Particle[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
-  // aiming a snowball, with how many are left to throw
-  const [aim, setAim] = useState<{ item: Item; left: number } | null>(null);
+  // the snowball being dragged out of the emote bar, in screen px
+  const [aim, setAim] = useState<{ item: Item; at: Point } | null>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const throwAt = useRef((_item: Item, _at: Point) => {});
   // snowball hits on other cats, by steam id
   const [hits, setHits] = useState<Record<string, number>>({});
   const [queue, setQueue] = useState<Popup[]>([]);
@@ -573,10 +575,6 @@ export default function Overlay() {
 
   const useEmote = (item: Item, to?: Target) => {
     if (item.slot === "consumable" && !lobby) return; // would be used up with nobody to see it
-    if (item.id === SNOWBALL && !to) {
-      void getCurrentWindow().setFocus().catch(() => {}); // mouse moves and Escape need it
-      return setAim({ item, left: item.qty }); // thrown from there
-    }
     if (item.id === ROCKET || to) shoot({ item, from: "me", to });
     else {
       const k = ++seq.current;
@@ -590,6 +588,63 @@ export default function Overlay() {
     });
   };
 
+  /**
+   * Drags a snowball out of the emote bar and throws it where it is let go. Right click, Escape or
+   * losing focus cancels. Mouse events, not pointer ones: those don't report a second button. The
+   * listeners stay until the left button is up, so a cancelling right click opens no menu.
+   */
+  const startThrow = (item: Item) => (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const [sx, sy] = [e.screenX, e.screenY];
+    let state: "pressed" | "dragging" | "cancelled" = "pressed";
+    // the stage starts at the screen's corner, wherever the window is by now
+    const at = (ev: MouseEvent): Point => {
+      const r = stage.current!.getBoundingClientRect();
+      return [ev.clientX - r.x, ev.clientY - r.y];
+    };
+    const move = (ev: MouseEvent) => {
+      if (!(ev.buttons & 1)) {
+        // let go where we didn't see it
+        off.abort();
+        return setAim(null);
+      }
+      if (state === "pressed" && Math.hypot(ev.screenX - sx, ev.screenY - sy) >= 4) {
+        state = "dragging";
+        void getCurrentWindow().setFocus().catch(() => {}); // Escape needs it
+      }
+      if (state === "dragging") setAim({ item, at: at(ev) });
+    };
+    const cancel = () => {
+      state = "cancelled";
+      setAim(null);
+    };
+    const down = (ev: MouseEvent) => ev.button === 2 && cancel();
+    const menu = (ev: MouseEvent) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancel();
+    };
+    const key = (ev: KeyboardEvent) => ev.key === "Escape" && cancel();
+    const up = (ev: MouseEvent) => {
+      if (ev.button !== 0) return;
+      off.abort();
+      setAim(null);
+      if (state === "dragging") throwAt.current(item, at(ev));
+      else if (state === "pressed") {
+        setFlash("Drag the snowball to throw it");
+        setTimeout(() => setFlash(null), 3000);
+      }
+    };
+    const off = new AbortController();
+    const opts = { capture: true, signal: off.signal };
+    addEventListener("mousemove", move, opts);
+    addEventListener("mousedown", down, opts);
+    addEventListener("contextmenu", menu, opts);
+    addEventListener("mouseup", up, opts);
+    addEventListener("keydown", key, opts);
+    addEventListener("blur", cancel, { signal: off.signal });
+  };
+
   const boxLeft = (L.w - L.boxW) / 2;
   const chestsRight = me[0] + L.w / 2 < S.w / 2;
   // Chests flank the score pill under the cat, so they never cover the art.
@@ -598,7 +653,7 @@ export default function Overlay() {
   const notice = flash ?? error;
   const openMenu = () => void invoke("open_menu").catch(() => {});
   const hovered = hover === "me" || hover === "tag:me" || drag?.id === "me";
-  const wheel = hovered && !drag && !aim;
+  const wheel = (hovered && !drag) || !!aim; // stays while dragging out of it
   const showOnHover = hovered ? "" : "opacity-0";
   // What the score tag turns into for a while: typing, else a new item, else what we said.
   const event: TagEvent | null = typing
@@ -706,6 +761,8 @@ export default function Overlay() {
     </>
   );
   const scene = { cats: Object.fromEntries(figs.map((f) => [f.id, f])), screen: S };
+  // the cats and the lobby as they are when the snowball is let go, not when the drag began
+  throwAt.current = (item, at) => useEmote(item, targetAt(at, scene));
   const cx = me[0] - ox + L.w / 2;
   const room = Math.min(cx, (win?.w ?? want.w) - cx);
   // Tags stack by height on screen: a tag grown into an event lies over the cat below it.
@@ -756,11 +813,12 @@ export default function Overlay() {
                 <button
                   key={it.id}
                   type="button"
-                  title={it.slot === "consumable" && !lobby ? `${it.name}: only in a lobby` : it.name}
+                  title={it.slot === "consumable" && !lobby ? `${it.name}: only in a lobby` : it.id === SNOWBALL ? `${it.name}: drag to throw` : it.name}
                   disabled={it.slot === "consumable" && !lobby}
+                  onMouseDown={it.id === SNOWBALL ? startThrow(it) : undefined}
                   onClick={(e) => {
                     e.stopPropagation();
-                    useEmote(it);
+                    if (it.id !== SNOWBALL) useEmote(it);
                   }}
                   className="pointer-events-auto relative flex size-6 items-center justify-center rounded-full hover:bg-accent disabled:opacity-40"
                 >
@@ -851,24 +909,14 @@ export default function Overlay() {
       </div>
 
       {/* the screen, whatever part of it the window covers */}
-      <div className="pointer-events-none absolute z-60" style={{ left: -ox, top: -oy, width: S.w, height: S.h }}>
+      <div ref={stage} className="pointer-events-none absolute z-60" style={{ left: -ox, top: -oy, width: S.w, height: S.h }}>
         <Effects
           shots={shots}
           {...scene}
           onHit={(id) => (id === "me" ? getSquished() : setHits((h) => ({ ...h, [id]: (h[id] ?? 0) + 1 })))}
           onDone={(k) => setShots((all) => all.filter((s) => s.k !== k))}
         />
-        {aim && (
-          <Aim
-            {...aim}
-            {...scene}
-            onCancel={() => setAim(null)}
-            onThrow={(to) => {
-              useEmote(aim.item, to);
-              setAim(aim.left > 1 ? { ...aim, left: aim.left - 1 } : null);
-            }}
-          />
-        )}
+        {aim && <Held {...aim} {...scene} />}
       </div>
     </main>
   );

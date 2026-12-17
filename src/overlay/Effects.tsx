@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { iconUrl, ROCKET, type Item } from "@/lib/items";
 import type { Target } from "@/lib/lobby";
 
-type Point = [number, number];
+export type Point = [number, number];
 type Rect = { x: number; y: number; w: number; h: number };
 
 /** A rocket or snowball on its way; `from` is the cat that fired it ("me" or a steam id, like in `to`). */
@@ -115,50 +115,20 @@ export function Effects({ shots, onHit, onDone, ...scene }: Scene & { shots: Sho
   return shots.map((s) => <Flying key={s.k} shot={s} scene={scene} onHit={onHit} onDone={() => onDone(s.k)} />);
 }
 
-/**
- * Aiming a snowball: takes the mouse on the whole screen. Left click throws at the cat under the
- * pointer or at that spot; right click, Escape or leaving the window ends it.
- */
-export function Aim({ item, left, cats, screen: S, onThrow, onCancel }: Scene & { item: Item; left: number; onThrow: (to: Target) => void; onCancel: () => void }) {
-  const [p, setP] = useState<Point | null>(null);
-  const cancel = useRef(onCancel);
-  cancel.current = onCancel;
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => e.key === "Escape" && cancel.current();
-    const blur = () => cancel.current();
-    addEventListener("keydown", key);
-    addEventListener("blur", blur);
-    return () => {
-      removeEventListener("keydown", key);
-      removeEventListener("blur", blur);
-    };
-  }, []);
-  const catAt = ([x, y]: Point) => Object.entries(cats).find(([id, r]) => id !== "me" && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)?.[0];
-  // the layer starts at the screen's corner, so its own coordinates are screen px
-  const at = (e: React.PointerEvent): Point => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return [e.clientX - r.x, e.clientY - r.y];
-  };
-  const over = p && catAt(p);
+/** What a snowball let go at `p` hits: another player's cat there, else that spot. */
+export function targetAt([x, y]: Point, { cats, screen: S }: Scene): Target {
+  const cat = Object.entries(cats).find(([id, r]) => id !== "me" && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)?.[0];
+  const unit = (v: number) => Math.min(1, Math.max(0, v));
+  return cat ? { cat } : { x: unit(x / S.w), y: unit(1 - y / S.h) };
+}
+
+/** The snowball in hand while it is dragged (see `startThrow` in Overlay.tsx); bigger over a cat. */
+export function Held({ item, at, ...scene }: Scene & { item: Item; at: Point }) {
+  const over = "cat" in targetAt(at, scene);
   return (
-    <div
-      className="pointer-events-auto absolute inset-0 cursor-crosshair"
-      onPointerMove={(e) => setP(at(e))}
-      onPointerDown={(e) => {
-        if (e.button === 2) return onCancel();
-        if (e.button !== 0) return;
-        const [x, y] = at(e);
-        const cat = catAt([x, y]);
-        onThrow(cat ? { cat } : { x: x / S.w, y: 1 - y / S.h });
-      }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      {p && (
-        <div className="pointer-events-none absolute flex flex-col items-center gap-1" style={{ left: p[0], top: p[1], transform: "translate(-50%, -14px)" }}>
-          <img src={iconUrl(item)} draggable={false} className={`size-7 object-contain transition-transform ${over ? "scale-150" : "opacity-80"}`} />
-          <span className="pill mt-1 px-2 text-[10px] leading-5 whitespace-nowrap">{left} left · right-click to stop</span>
-        </div>
-      )}
+    <div className="absolute flex flex-col items-center gap-1" style={{ left: at[0], top: at[1], transform: "translate(-50%, -14px)" }}>
+      <img src={iconUrl(item)} draggable={false} className={`size-7 object-contain transition-transform ${over ? "scale-150" : "opacity-80"}`} />
+      {!over && <span className="pill mt-1 px-2 text-[10px] leading-5 whitespace-nowrap">Right-click or Esc to cancel</span>}
     </div>
   );
 }
