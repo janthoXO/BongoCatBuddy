@@ -34,8 +34,9 @@ fn copy_steam_lib() {
         })
         .find(|p| p.exists())
         .expect("steamworks-sys sources not found");
-    // OUT_DIR = target/<profile>/build/<crate>-<hash>/out
+    // OUT_DIR = target/<profile>/build/<crate>-<hash>/out, newer cargo: .../build/<crate>/<hash>/out
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    fs::copy(&src, out.ancestors().nth(3).unwrap().join(name)).unwrap();
+    let build = out.ancestors().find(|p| p.ends_with("build")).expect("no build dir in OUT_DIR");
+    fs::copy(&src, build.with_file_name(name)).unwrap();
     println!("cargo:rerun-if-changed=Cargo.lock");
 }
