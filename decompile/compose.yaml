@@ -1,0 +1,8 @@
+# decompile.sh fills MANAGED in. By hand: MANAGED=/path/to/Managed docker compose run --rm --build decompile
+services:
+  decompile:
+    build: .
+    user: ${UID_GID:-0:0}
+    volumes:
+      - ${MANAGED:?set MANAGED to the game's Managed folder}:/in:ro
+      - ./out:/out

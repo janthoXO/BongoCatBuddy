@@ -46,6 +46,9 @@ export const CRAFT_INPUT = 10;
 export const CHEST_PRICE = 1000;
 export const CHEST_TOKEN = 98;
 export const EMOTE_CHEST_TOKEN = 90;
+/** Consumables that fly over the screen instead of floating up like an emote (see Effects.tsx). */
+export const ROCKET = 903;
+export const SNOWBALL = 1850;
 
 const CDN = "https://pub-d6170922fa31462fa15463d240b18424.r2.dev/";
 const file = (name: string) => name.replace(/ /g, "");

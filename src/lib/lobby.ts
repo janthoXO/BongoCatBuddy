@@ -20,6 +20,8 @@ export type LobbyState = {
   id: string;
   /** what players type to join */
   code: string;
+  /** the host hides the code (`code` is empty unless we own the lobby) */
+  code_hidden: boolean;
   name: string;
   visibility: Visibility;
   /** we own the lobby */
@@ -47,7 +49,7 @@ export const CH = {
   openChest: 4,
   /** item def id the sender just got */
   item: 5,
-  /** emote def id the sender used */
+  /** emote def id the sender used; thrown snowballs add where they hit, see `parseEmote` */
   emote: 6,
   resetLeaderboard: 7,
   /** "<target steamid>": the sender patted the target */
@@ -58,6 +60,25 @@ export const CH = {
 export type LobbyMsg = { from: string; channel: number; message: string };
 
 export const MAX_SPEECH = 100;
+
+/** Where a snowball hits: a player's cat, or a spot as fractions of the screen (y from the bottom, like Unity). */
+export type Target = { cat: string } | { x: number; y: number };
+
+/** Reads an `emote` message: "<item>", "<item>:<steam id>" or "<item>:<x>:<y>". Null when malformed. */
+export function parseEmote(message: string): { id: number; to?: Target } | null {
+  const [item, ...at] = message.split(":");
+  const id = Number(item);
+  if (!item || !Number.isInteger(id)) return null;
+  if (at.length === 0) return { id };
+  if (at.length === 1) return /^\d+$/.test(at[0]) ? { id, to: { cat: at[0] } } : null;
+  const [x, y] = at.map((v) => (v.trim() ? Number(v) : NaN));
+  if (at.length > 2 || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const unit = (v: number) => Math.min(1, Math.max(0, v));
+  return { id, to: { x: unit(x), y: unit(y) } };
+}
+
+export const formatThrow = (id: number, to: Target) =>
+  "cat" in to ? `${id}:${to.cat}` : `${id}:${to.x.toFixed(4)}:${to.y.toFixed(4)}`;
 
 /** The lobby we are in, or null. */
 export function useLobby() {

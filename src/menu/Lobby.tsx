@@ -123,6 +123,7 @@ function PublicLobbies({ busy, run }: { busy: boolean; run: ReturnType<typeof us
 }
 
 function Browse({ friends }: { friends: ReactNode }) {
+  const [prefs] = usePrefs();
   const [busy, run] = useRun();
   const [code, setCode] = useState("");
   const [custom, setCustom] = useState("");
@@ -155,7 +156,7 @@ function Browse({ friends }: { friends: ReactNode }) {
           <Input value={custom} maxLength={12} placeholder="Custom code (optional)" onChange={(e) => setCustom(e.target.value.trim())} />
           <Button
             disabled={busy || (custom.length > 0 && custom.length < 5)}
-            onClick={() => run("lobby_create", { visibility: vis, code: custom || undefined })}
+            onClick={() => run("lobby_create", { visibility: vis, code: custom || undefined, name: prefs.lobbyName, hideCode: prefs.hideLobbyCode })}
           >
             Create
           </Button>
@@ -208,6 +209,7 @@ function FriendRow({ f, lobby, invited, onInvite }: { f: Friend; lobby: LobbySta
 
 /** Online friends: the ones playing Bongo Cat (game or Buddy) up top, the rest folded away. */
 function Friends({ lobby, invited, onInvited }: { lobby: LobbyState | null; invited: Invited; onInvited: (lobby: string, friend: string) => void }) {
+  const [prefs] = usePrefs();
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [loading, setLoading] = useState(false);
   const poll = useCallback(
@@ -232,7 +234,7 @@ function Friends({ lobby, invited, onInvited }: { lobby: LobbyState | null; invi
   }, [load, poll]);
 
   const invite = (id: string) =>
-    invoke<string>("lobby_invite", { friend: id })
+    invoke<string>("lobby_invite", { friend: id, name: prefs.lobbyName, hideCode: prefs.hideLobbyCode })
       .then((l) => onInvited(l, id))
       .catch(fail);
   const row = (f: Friend) => (
@@ -266,7 +268,19 @@ function Joined({ lobby, friends }: { lobby: LobbyState; friends: ReactNode }) {
   const [name, setName] = useState(lobby.name);
   useEffect(() => setName(lobby.name), [lobby.name]);
 
-  const saveName = () => name !== lobby.name && run("lobby_configure", { name });
+  const saveName = async () => {
+    if (name === lobby.name) return;
+    if (!name.trim()) {
+      // cleared: forget the saved name, keep the lobby's
+      update({ lobbyName: undefined });
+      return setName(lobby.name);
+    }
+    if (await run("lobby_configure", { name })) update({ lobbyName: name.trim() });
+  };
+  const toggleHideCode = async () => {
+    const hideCode = !lobby.code_hidden;
+    if (await run("lobby_configure", { hideCode })) update({ hideLobbyCode: hideCode });
+  };
   const leave = async () => {
     if (await run("lobby_leave")) update({ lastLobby: undefined });
   };
@@ -358,15 +372,32 @@ function Joined({ lobby, friends }: { lobby: LobbyState; friends: ReactNode }) {
             <span className="rounded-md bg-muted px-2 py-1 text-sm">Private lobby</span>
           ) : (
             <>
-              <span className="rounded-md bg-muted px-2 py-1 font-mono text-sm">{lobby.code}</span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Copy code"
-                onClick={() => navigator.clipboard.writeText(lobby.code).then(() => toast("Copied"), fail)}
-              >
-                <CopyIcon />
-              </Button>
+              {lobby.code_hidden && !lobby.owner ? (
+                <span className="rounded-md bg-muted px-2 py-1 text-sm">Code hidden by host</span>
+              ) : (
+                <>
+                  <span className="rounded-md bg-muted px-2 py-1 font-mono text-sm">{lobby.code_hidden ? "•••••" : lobby.code}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Copy code"
+                    onClick={() => navigator.clipboard.writeText(lobby.code).then(() => toast("Copied"), fail)}
+                  >
+                    <CopyIcon />
+                  </Button>
+                </>
+              )}
+              {lobby.owner && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={busy}
+                  aria-label={lobby.code_hidden ? "Show code to members" : "Hide code from members"}
+                  onClick={toggleHideCode}
+                >
+                  {lobby.code_hidden ? <EyeIcon /> : <EyeOffIcon />}
+                </Button>
+              )}
             </>
           )}
         </div>
