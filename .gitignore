@@ -23,5 +23,5 @@ dist-ssr
 *.sln
 *.sw?
 
-# Decompiled game (scripts/decompile-game.sh)
-decompiled
+# Decompiled game (decompile/decompile.sh)
+decompile/out

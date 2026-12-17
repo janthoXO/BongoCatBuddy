@@ -153,7 +153,7 @@ steamworks 0.13 wraps both callbacks, so no raw `sys` needed.
 
 ## Reading the game
 
-The game is Unity Mono, so its C# decompiles cleanly. `scripts/decompile-game.sh` runs ilspycmd in a throwaway .NET container (Docker) on the installed game (read-only) and writes `decompiled/` (gitignored). Start with `BongoCat/Cat.cs`, `CatCosmetics.cs`, `BongoCat.Multiplayer/`. Lobby key getters (`Hat`, `Skin`, `Bongos`) live in `Heathen.Steamworks.dll`: `ilspycmd -t Heathen.SteamworksIntegration.LobbyMemberData`. Scene layout (sprite positions, draw order) is in `sharedassets0.assets`, readable with UnityPy (`BobTransform` holds the cat layers).
+Decompile the game to read how it does things: see [`decompile/README.md`](decompile/README.md).
 
 ## Dev driver
 
