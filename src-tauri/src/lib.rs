@@ -683,7 +683,9 @@ pub fn run() {
             let open = MenuItem::with_id(app, "menu", "Open menu", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             TrayIconBuilder::with_id("tray")
-                .icon(app.default_window_icon().unwrap().clone())
+                // white cat lines on transparent; macOS recolors it to fit the menu bar
+                .icon(tauri::include_image!("icons/tray.png"))
+                .icon_as_template(true)
                 .menu(&Menu::with_items(app, &[&open, &quit])?)
                 // left click: the panel; right click: this menu
                 .show_menu_on_left_click(false)
