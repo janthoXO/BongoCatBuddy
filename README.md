@@ -38,7 +38,7 @@ brew tap janthoXO/bongocatbuddy https://github.com/janthoXO/BongoCatBuddy
 brew install --cask bongocatbuddy
 ```
 
-The app is self-signed, not notarized. The cask removes the quarantine flag for you. On first start, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart it.
+The app is self-signed, not notarized. The cask removes the quarantine flag for you. It works right away. The Input Monitoring permission is [optional](#does-it-need-the-input-monitoring-permission-on-macos).
 
 Manual install: download `BongoCatBuddy_<version>_aarch64.dmg` from Releases and drag the app to Applications. If macOS blocks it, open System Settings, Privacy & Security, and click **Open Anyway**.
 
@@ -50,7 +50,6 @@ Download `BongoCatBuddy_<version>_x64-setup.exe` from Releases and run it. The i
 
 - Steam installed and logged in. If Steam is closed, the app starts it.
 - You own the Bongo Cat game. Install it too, so the app can read the cat art from it (see the FAQ).
-- macOS only: allow Input Monitoring / Accessibility for BongoCatBuddy so it can count keys system-wide.
 
 ## Quick start
 
@@ -82,9 +81,11 @@ Yes. The app speaks the same lobby protocol as the game, so players using the ga
 
 Release builds exist for macOS on Apple Silicon and Windows x64. Intel Macs and Linux have no release build yet, but you can build from source.
 
-### What happens on macOS without Input Monitoring permission?
+### Does it need the Input Monitoring permission on macOS?
 
-The app shows a notice that it cannot read keys. Key presses are not counted, but the cats stay clickable, because the app falls back to polling the cursor position. Allow the permission and restart the app to fix it.
+No. It works right after install. Without the permission, Buddy can only read how many keys were pressed, never which ones. macOS updates that count only every half second, so the cat reacts to keys up to about a second late. Clicks and modifier keys (Shift, Option and so on) react right away. All taps still count, and a held key counts once.
+
+If you want the cat to react to keys instantly, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart Buddy. With the permission, Buddy uses key events only to count presses, ignore auto-repeat and see whether Option is held. It does not store or send which keys you pressed.
 
 ### How much memory does it use?
 
