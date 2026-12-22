@@ -375,9 +375,7 @@ fn publish_proof(c: &Client, app: &AppHandle, id: LobbyId) -> Result<(), String>
     let sh = app.state::<Arc<Shared>>();
     let key = proof_key(&sh.lobby);
     let defs: Vec<inventory::Def> = key.split([';', ',']).filter_map(|v| v.parse().ok()).filter(|&d| d >= 0).collect();
-    let stacks = sh.stacks.lock().unwrap().clone().ok_or("inventory not loaded yet")?;
-    let instances: Vec<u64> =
-        defs.iter().filter_map(|&d| stacks.iter().find(|s| s.def == d && s.qty > 0)).map(|s| s.instance).collect();
+    let instances = sh.economy.instances(&defs)?;
     let proof = if instances.is_empty() {
         String::new()
     } else {

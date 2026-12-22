@@ -26,13 +26,20 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 
 `src-tauri/src/`
 - `main.rs` - entry, calls `bongo_cat_buddy_lib::run()`.
-- `lib.rs` - Tauri commands, tray, windows, click-through hit testing, main loop (Steam callbacks, taps to stats, lobby tick).
-- `input/` - global input. `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (ignore mouse, hover, drag end). `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters).
+- `lib.rs` - app setup, command list, `Shared` state, Steam startup (`connect_steam`), main loop (Steam callbacks, taps to stats, lobby tick), small art / outfit / log commands.
+- `economy.rs` - score, inventory state, chests, crafting, emotes, background drop timers (`Ticker::tick`).
+- `overlay.rs` - overlay window setup, click-through and hover hit testing (`update_hit`, `set_hit_rects`).
+- `menu.rs` - tray icon and menu panel (`show_menu`, `open_menu`, `PANEL_HID`).
+- `window.rs` - what overlay and menu panel share: `over_fullscreen` (macOS only, no-op elsewhere).
+- `opener/` - `open` a link or folder, `reveal` a file. One adapter per system.
+- `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (ignore mouse, hover, drag end). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
-- `gameprefs.rs` - the game's own Unity PlayerPrefs, for the shared outfit (see Steam).
+- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit (see Steam). `read` / `write`, one adapter per system.
 - `devdriver.rs` - debug-only remote control.
+
+One module per feature. Only when a feature has several real implementations it becomes a folder: `mod.rs` = port and shared code, plus one adapter per system (`macos.rs`, `windows.rs`, `other.rs`) or per kind (`input/`). No files for no-ops.
 
 `src/`
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
@@ -66,7 +73,7 @@ Minimal, system-like, not gamified. Tokens in `src/index.css`: system font, neut
 
 ## Menu panel
 
-`show_menu` in `lib.rs`. Left click on tray icon toggles the panel, hung below the icon (above it when the tray sits in the bottom half, like Windows taskbar). Right click on tray = Open menu / Quit. Right click on a cat (`open_menu`) opens it too. Hides on blur and on Escape. A tray click blurs the open panel first, so a click within 300 ms of that blur does not reopen it (`PANEL_HID`).
+`show_menu` in `menu.rs`. Left click on tray icon toggles the panel, hung below the icon (above it when the tray sits in the bottom half, like Windows taskbar). Right click on tray = Open menu / Quit. Right click on a cat (`open_menu`) opens it too. Hides on blur and on Escape. A tray click blurs the open panel first, so a click within 300 ms of that blur does not reopen it (`PANEL_HID`).
 
 ## Overlay and input
 
