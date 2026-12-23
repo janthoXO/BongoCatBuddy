@@ -3,16 +3,15 @@
 use std::thread;
 use std::time::Duration;
 
-use tauri::Manager;
-
 use super::InputSink;
 
 pub fn run(sink: &InputSink) {
+    // Alt can't be read, so the cats stay solid as if it was held
+    sink.alt(true);
     loop {
         thread::sleep(Duration::from_millis(100));
-        let sf = sink.app.get_webview_window("main").and_then(|w| w.scale_factor().ok());
-        if let (Ok(p), Some(sf)) = (sink.app.cursor_position(), sf) {
-            sink.cursor(p.x / sf, p.y / sf);
+        if let Ok(p) = sink.app.cursor_position() {
+            sink.cursor(p.x, p.y);
         }
     }
 }

@@ -54,7 +54,7 @@ fn counter(event: u32) -> u32 {
     unsafe { CGEventSourceCounterForEventType(SESSION, event) }
 }
 
-/// Global logical px, like rdev's mouse moves.
+/// Global points, like rdev's mouse moves.
 fn cursor() -> Option<(f64, f64)> {
     unsafe {
         let e = CGEventCreate(std::ptr::null());
@@ -139,12 +139,12 @@ pub fn run(sink: &InputSink) -> ! {
 
         let old_flags = flags;
         flags = unsafe { CGEventSourceFlagsState(SESSION) };
+        sink.alt(flags & ALT != 0);
 
         let count = counter(KEY_DOWN);
         let pressed = spread.update(now, count.wrapping_sub(keys)) + modifiers_pressed(old_flags, flags);
         keys = count;
 
-        let was_down = buttons[0].down;
         let mut clicked = 0;
         for (i, (button, event)) in BUTTONS.into_iter().enumerate() {
             let count = counter(event);
@@ -152,13 +152,10 @@ pub fn run(sink: &InputSink) -> ! {
             clicked += buttons[i].update(down, count.wrapping_sub(clicks[i]));
             clicks[i] = count;
         }
-        if was_down && !buttons[0].down {
-            sink.left_up(flags & ALT != 0);
-        }
 
         sink.keys(pressed);
         sink.clicks(clicked);
-        if moved || pressed > 0 || clicked > 0 {
+        if moved || flags != old_flags || pressed > 0 || clicked > 0 {
             last_input = now;
         }
     }

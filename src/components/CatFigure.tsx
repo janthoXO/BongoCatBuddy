@@ -1,6 +1,7 @@
 import { useEffect, useState, type HTMLAttributes } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { artUrl, type Item } from "@/lib/items";
+import { remeasure } from "@/lib/mask";
 
 const PARTS = ["Left", "LeftPunch", "Right", "RightPunch"] as const;
 // Bongo parts aren't on the item CDN, only in the game: Rust extracts them (`item_art`).
@@ -100,6 +101,9 @@ export function CatFigure({ unit, skin, hat, bongos, left = false, right = false
     { k: "catRightPunch", url: body("RightPunch"), at: BODY, show: right },
     { k: "hat", url: ok(hat && artUrl(hat)), at: HAT, show: true },
   ];
+
+  // other art: other clickable pixels
+  useEffect(remeasure, [layers.map((l) => l.url).join()]);
 
   return (
     <div

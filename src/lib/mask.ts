@@ -11,11 +11,14 @@ const cache = new Map<string, Mask | null>();
 const loading = new Set<string>();
 const listeners = new Set<() => void>();
 
-/** Calls `f` whenever a mask finished loading; returns the unsubscribe. */
+/** Calls `f` whenever a mask finished loading, or on `remeasure`; returns the unsubscribe. */
 export function onMask(f: () => void) {
   listeners.add(f);
   return () => void listeners.delete(f);
 }
+
+/** Has the overlay measure its click areas again: call it when they change without rendering `Overlay`. */
+export const remeasure = () => listeners.forEach((f) => f());
 
 /** The sprite's mask: undefined while it loads (call again after `onMask`), null if unreadable. */
 export function maskOf(url: string): Mask | null | undefined {
@@ -34,7 +37,7 @@ export function maskOf(url: string): Mask | null | undefined {
         loading.delete(url);
         cache.set(url, m);
         if (cache.size > MAX) cache.delete(cache.keys().next().value!);
-        listeners.forEach((f) => f());
+        remeasure();
       });
   }
   return undefined;

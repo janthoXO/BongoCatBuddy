@@ -11,10 +11,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::Shared;
-use crate::overlay::update_hit;
+use crate::overlay::{set_alt, update_hit};
 
 /// Where every input source reports to.
 #[derive(Clone)]
@@ -37,19 +37,15 @@ impl InputSink {
         }
     }
 
-    /// The cursor moved, in global logical px.
+    /// The cursor moved, to a global position as the OS counts it: physical px, but points on macOS.
     fn cursor(&self, x: f64, y: f64) {
         update_hit(&self.app, &self.shared.overlay, Some((x, y)));
     }
 
-    /// Left button released. Ends a native window drag, which the page itself never sees;
-    /// `alt` held = no snapping.
-    fn left_up(&self, alt: bool) {
-        if self.shared.overlay.hovering() {
-            let _ = self.app.emit_to("main", "mouse-up", alt);
-        }
-    }
-}
+    /// Alt / Option pressed or released: held, the cats are solid (see `overlay`)
+    fn alt(&self, down: bool) {
+        set_alt(&self.app, &self.shared.overlay, down);
+    }}
 
 /// Starts the input source for this system on its own thread.
 pub fn spawn(app: AppHandle, shared: Arc<Shared>, taps: Arc<AtomicU32>) {

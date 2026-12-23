@@ -130,6 +130,16 @@ export function ordered<T extends { id: string }>(members: T[], order: string[])
   return [...tracked, ...rest];
 }
 
+/** The new `order` after `a` and `b` of `members` trade places; those between them get tracked (see `moveCat`). */
+export function swapCats(members: { id: string }[], order: string[], a: string, b: string): string[] {
+  const list = (o: string[]) => ordered(members, o).map((m) => m.id);
+  const ids = list(order);
+  const [i, j] = [ids.indexOf(a), ids.indexOf(b)];
+  if (i < 0 || j < 0) return order;
+  const next = moveCat(ids, order, a, j);
+  return moveCat(list(next), next, b, i);
+}
+
 /**
  * The new `order` after `id` is dragged to index `to` in `shown` (ids as `ordered` lists them).
  * The dragged player gets tracked, and so does every untracked one between the tracked ones and

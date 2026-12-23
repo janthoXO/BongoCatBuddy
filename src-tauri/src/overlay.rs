@@ -13,43 +13,44 @@ pub struct Overlay {
     hit: Mutex<Hit>,
 }
 
-impl Overlay {
-    /// The cursor is over one of the hover boxes.
-    pub fn hovering(&self) -> bool {
-        self.hit.lock().unwrap().hovered.is_some()
-    }
-}
-
 /// Which parts of the full-screen overlay take the mouse; everywhere else clicks go through.
 #[derive(Default)]
 struct Hit {
     /// (id, x, y, w, h) in window-relative CSS px
     rects: Vec<(String, f64, f64, f64, f64)>,
-    /// (x, y, w, h) parts that take clicks; hover still goes by `rects`
-    solid: Vec<(f64, f64, f64, f64)>,
+    /// (x, y, w, h, also without Alt) parts that take clicks; hover still goes by `rects`
+    solid: Vec<(f64, f64, f64, f64, bool)>,
     /// keep the mouse while something is dragged, even if the cursor outruns the rects
     hold: bool,
-    hovered: Option<String>,
+    /// Alt / Option is held: every solid part takes clicks
+    alt: bool,
+    /// (id of the hover box, `alt`) as last told to the page
+    hovered: Option<(String, bool)>,
     passthrough: bool,
-    /// last cursor position and the overlay's top-left corner, both in global logical px
+    /// last cursor position and the overlay's top-left corner, both global and in the unit the OS
+    /// reports the mouse in: physical px, but points (= logical px) on macOS
     cursor: (f64, f64),
     origin: (f64, f64),
+    /// that unit per CSS px of the overlay
+    scale: f64,
 }
 
 impl Hit {
-    /// (clicks go through, id of the hover box) at the cursor.
-    fn test(&self) -> (bool, Option<String>) {
-        let (x, y) = (self.cursor.0 - self.origin.0, self.cursor.1 - self.origin.1);
+    /// (clicks go through, (id of the hover box, Alt held)) at the cursor.
+    fn test(&self) -> (bool, Option<(String, bool)>) {
+        // relative to the window first, so other screens' scaling doesn't matter
+        let x = (self.cursor.0 - self.origin.0) / self.scale;
+        let y = (self.cursor.1 - self.origin.1) / self.scale;
         let hovered = self
             .rects
             .iter()
             .find(|r| x >= r.1 && x < r.1 + r.3 && y >= r.2 && y < r.2 + r.4)
-            .map(|r| r.0.clone());
+            .map(|r| (r.0.clone(), self.alt));
         let passthrough = !self.hold
             && !self
                 .solid
                 .iter()
-                .any(|r| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3);
+                .any(|r| (self.alt || r.4) && x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3);
         (passthrough, hovered)
     }
 }
@@ -60,17 +61,26 @@ pub fn setup(w: &WebviewWindow, shared: &Arc<Shared>) -> tauri::Result<()> {
     w.set_ignore_cursor_events(true)?;
     shared.overlay.hit.lock().unwrap().passthrough = true;
     // Cache where the overlay is, so mouse moves need no window calls.
-    let origin = move |w: &WebviewWindow| -> Option<(f64, f64)> {
-        let p = w.outer_position().ok()?.to_logical::<f64>(w.scale_factor().ok()?);
-        Some((p.x, p.y))
+    let place = move |w: &WebviewWindow| -> Option<((f64, f64), f64)> {
+        let (p, scale) = (w.outer_position().ok()?, w.scale_factor().ok()?);
+        Some(if cfg!(target_os = "macos") {
+            (p.to_logical::<f64>(scale).into(), 1.0)
+        } else {
+            ((p.x as f64, p.y as f64), scale)
+        })
     };
-    shared.overlay.hit.lock().unwrap().origin = origin(w).unwrap_or_default();
+    let (origin, scale) = place(w).unwrap_or(((0.0, 0.0), 1.0));
+    {
+        let mut hit = shared.overlay.hit.lock().unwrap();
+        (hit.origin, hit.scale) = (origin, scale);
+    }
     let (win, sh) = (w.clone(), shared.clone());
     w.on_window_event(move |e| {
         if matches!(e, WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. })
-            && let Some(o) = origin(&win)
+            && let Some(o) = place(&win)
         {
-            sh.overlay.hit.lock().unwrap().origin = o;
+            let mut hit = sh.overlay.hit.lock().unwrap();
+            (hit.origin, hit.scale) = o;
         }
     });
     Ok(())
@@ -81,14 +91,14 @@ pub fn set_ignore_mouse(state: Sh, ignore: bool) {
     state.overlay.ignore_mouse.store(ignore, Ordering::Relaxed);
 }
 
-/// The overlay's hover boxes by id and its solid (click-taking) rects, window-relative CSS px;
-/// `hold` while dragging.
+/// The overlay's hover boxes by id and its solid (click-taking) rects, window-relative CSS px, the
+/// latter with whether they are solid without Alt too; `hold` while dragging.
 #[tauri::command]
 pub fn set_hit_rects(
     app: AppHandle,
     state: Sh,
     rects: Vec<(String, f64, f64, f64, f64)>,
-    solid: Vec<(f64, f64, f64, f64)>,
+    solid: Vec<(f64, f64, f64, f64, bool)>,
     hold: bool,
 ) {
     {
@@ -101,9 +111,16 @@ pub fn set_hit_rects(
     update_hit(&app, &state.overlay, None);
 }
 
+/// Alt / Option pressed or released. The window turns solid right then, before the click.
+pub fn set_alt(app: &AppHandle, overlay: &Overlay, down: bool) {
+    if std::mem::replace(&mut overlay.hit.lock().unwrap().alt, down) != down {
+        update_hit(app, overlay, None);
+    }
+}
+
 /// Turns click-through off only while the cursor is over a solid rect, and tells the overlay
-/// what hover box it is in (CSS :hover can't see a click-through window). Runs on every global
-/// mouse move (`cursor`) and when the rects change. Window calls go through the main thread, where
+/// what hover box it is in and whether Alt is held (CSS :hover can't see a click-through window).
+/// Runs on every global mouse move (`cursor`), on Alt and when the rects change. Window calls go through the main thread, where
 /// sync commands like set_hit_rects run too, so `hit` is never locked across them.
 pub fn update_hit(app: &AppHandle, overlay: &Overlay, cursor: Option<(f64, f64)>) {
     let (passthrough, hovered) = {
@@ -133,11 +150,14 @@ pub fn update_hit(app: &AppHandle, overlay: &Overlay, cursor: Option<(f64, f64)>
 pub fn debug_hit(state: Sh) -> String {
     let hit = state.overlay.hit.lock().unwrap();
     format!(
-        "cursor {:?} origin {:?} rects {:?} solid {} hold {} hovered {:?} passthrough {}",
+        "cursor {:?} origin {:?} scale {} alt {} rects {:?} solid {} ({} without Alt) hold {} hovered {:?} passthrough {}",
         hit.cursor,
         hit.origin,
+        hit.scale,
+        hit.alt,
         hit.rects,
         hit.solid.len(),
+        hit.solid.iter().filter(|r| r.4).count(),
         hit.hold,
         hit.hovered,
         hit.passthrough
@@ -152,17 +172,42 @@ mod tests {
     fn hit_test() {
         let mut hit = Hit {
             rects: vec![("cat".into(), 10.0, 10.0, 20.0, 20.0)],
-            solid: vec![(10.0, 10.0, 5.0, 5.0)],
+            solid: vec![(10.0, 10.0, 5.0, 5.0, false), (20.0, 10.0, 5.0, 5.0, true)],
             origin: (100.0, 0.0),
+            scale: 1.0,
             cursor: (112.0, 12.0),
             ..Default::default()
         };
-        assert_eq!(hit.test(), (false, Some("cat".into())));
+        assert_eq!(hit.test(), (true, Some(("cat".into(), false)))); // a ghost without Alt
+        hit.cursor = (122.0, 12.0); // a button
+        assert_eq!(hit.test(), (false, Some(("cat".into(), false))));
+        hit.alt = true;
+        hit.cursor = (112.0, 12.0);
+        assert_eq!(hit.test(), (false, Some(("cat".into(), true))));
         hit.cursor = (125.0, 25.0); // hover box, not solid
-        assert_eq!(hit.test(), (true, Some("cat".into())));
+        assert_eq!(hit.test(), (true, Some(("cat".into(), true))));
         hit.cursor = (0.0, 0.0);
         assert_eq!(hit.test(), (true, None));
         hit.hold = true;
         assert_eq!(hit.test(), (false, None));
+    }
+
+    /// Windows at 150%: mouse and window in physical px, rects in CSS px.
+    #[test]
+    fn scaled_screen() {
+        let mut hit = Hit {
+            rects: vec![("cat".into(), 100.0, 100.0, 20.0, 20.0)],
+            origin: (1500.0, 300.0),
+            scale: 1.5,
+            cursor: (1651.0, 451.0),
+            ..Default::default()
+        };
+        assert!(hit.test().1.is_some());
+        hit.cursor = (1649.0, 451.0);
+        assert!(hit.test().1.is_none());
+        hit.cursor = (1679.0, 479.0);
+        assert!(hit.test().1.is_some());
+        hit.cursor = (1681.0, 479.0);
+        assert!(hit.test().1.is_none());
     }
 }

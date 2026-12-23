@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { remeasure } from "@/lib/mask";
 
 /**
  * Something the tag turns into for a while: a speech bubble (`text`), an item popup or the chat
@@ -15,11 +16,8 @@ export type TagEvent = {
   title?: string;
 };
 
-/**
- * Tells the overlay a tag starts or ends resizing: it reports the new hit rects, and keeps its
- * window over every tag (`data-extent`: the pill as it is now and the size it grows to).
- */
-export const TAG_CHANGED = "tag-changed";
+/** How a hovered cat looks while clicks go through it. */
+export const GHOST = "opacity-40";
 
 const LINES = 2; // a bubble shows this many lines, longer ones scroll
 const LINE = 14; // px
@@ -43,10 +41,12 @@ const TAIL = 2000; // ms on the last lines
  * dot per ready chest (left = chest, right = emote chest).
  */
 export function Tag({
-  rest, look, dots, event, onClick, title, max, hit, held, sides, room,
+  rest, look, ghost, dots, event, onClick, title, max, hit, held, sides, room,
 }: {
   rest: ReactNode;
   look: "show" | "dim" | "collapse";
+  /** clicks go through it right now: see-through, so what is below shows */
+  ghost: boolean;
   dots: [boolean, boolean];
   event: TagEvent | null;
   onClick: () => void;
@@ -123,7 +123,10 @@ export function Tag({
     setOver(sc ? Math.max(0, sc.scrollHeight - sc.clientHeight) : 0);
     return () => ro.disconnect();
   }, [k]);
-  useEffect(() => void dispatchEvent(new Event(TAG_CHANGED)), [size?.w, size?.h]);
+  // Starts or ends resizing (also the slot, when the score gains a digit, or the sides): the overlay
+  // reports the new hit rects, and keeps its window over every tag (`data-extent`: the pill as it
+  // is now and the size it grows to).
+  useEffect(remeasure, [size?.w, size?.h, widths]);
 
   // a long bubble scrolls through by itself; hovered it stops, the wheel scrolls it then
   useEffect(() => {
@@ -202,8 +205,8 @@ export function Tag({
             e.stopPropagation();
             click();
           }}
-          onTransitionEnd={(e) => e.target === e.currentTarget && dispatchEvent(new Event(TAG_CHANGED))}
-          className={`${anim ? "tag" : ""} pill pointer-events-auto relative overflow-hidden ${look === "dim" && !event ? "opacity-60" : ""}`}
+          onTransitionEnd={(e) => e.target === e.currentTarget && remeasure()}
+          className={`${anim ? "tag" : ""} pill pointer-events-auto relative overflow-hidden ${ghost ? GHOST : look === "dim" && !event ? "opacity-60" : ""}`}
           style={{ width: size?.w ?? 0, height: h, marginTop: Math.max(0, (24 - h) / 2), borderRadius: Math.min(12, h / 2) }}
         >
           {leaving && (

@@ -7,6 +7,10 @@ export type Prefs = {
   /** size multiplier for every cat (ours and other players'), within CAT_SCALE */
   catScale: number;
   lockPosition: boolean;
+  /** cats always take clicks; else clicks go through them unless Alt / Option is held */
+  alwaysSolid: boolean;
+  /** held Alt over a cat once, so the hint about it is gone */
+  altUsed: boolean;
   flip: boolean;
   /** mouse clicks don't count as taps */
   ignoreMouse: boolean;
@@ -56,6 +60,8 @@ export type Prefs = {
   hidden: number[];
 };
 
+/** how the UI names the key that makes cats solid */
+export const ALT = navigator.userAgent.includes("Mac") ? "⌥" : "Alt";
 export const CAT_SCALE = { min: 0.5, max: 4, step: 0.05 };
 export const MAX_WHEEL_EMOTES = 8;
 export const MAX_CATS = { min: 1, max: 50, step: 1 };
@@ -63,6 +69,8 @@ export const MAX_CATS = { min: 1, max: 50, step: 1 };
 const DEFAULTS: Prefs = {
   catScale: 1,
   lockPosition: false,
+  alwaysSolid: false,
+  altUsed: false,
   flip: false,
   ignoreMouse: false,
   hideCounter: false,
