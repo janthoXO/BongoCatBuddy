@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::prefs::{self, Layout, Prefs};
@@ -229,6 +229,8 @@ fn show_menu(app: &AppHandle, toggle: bool) -> tauri::Result<()> {
                 if let WindowEvent::Focused(false) = e {
                     *PANEL_HID.lock().unwrap() = Some(Instant::now());
                     let _ = win.hide();
+                    // the pointer never leaves the tile it was on
+                    let _ = win.emit("try-on", ());
                 }
             });
             w

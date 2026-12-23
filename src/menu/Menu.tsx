@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { onShowItem, type Item, type Recipe } from "@/lib/items";
+import { onShowItem, type Recipe } from "@/lib/items";
 import { Crafting } from "./Crafting";
 import { Header } from "./Header";
 import { Inventory } from "./Inventory";
@@ -18,8 +18,6 @@ export default function Menu() {
   const [tab, setTab] = useState("wardrobe");
   // trading duplicates, over the whole panel
   const [crafting, setCrafting] = useState<Recipe | null>(null);
-  // the item pointed at, tried on by the cat in the header
-  const [preview, setPreview] = useState<Item | null>(null);
   // an item to show (overlay popup clicked); `k` so the same item twice still counts
   const [focus, setFocus] = useState<{ id: number; k: number } | null>(null);
   useEffect(() => {
@@ -50,7 +48,7 @@ export default function Menu() {
           </>
         ) : (
           <>
-            <Header preview={preview} onSocial={() => setTab("social")} />
+            <Header onSocial={() => setTab("social")} />
             <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="min-h-0 flex-1 gap-3">
               <TabsList className="w-full rounded-lg bg-muted p-0.5 group-data-horizontal/tabs:h-8">
                 {Object.entries(TABS).map(([v, label]) => (
@@ -60,7 +58,7 @@ export default function Menu() {
                 ))}
               </TabsList>
               <TabsContent value="wardrobe" className="flex min-h-0 flex-col">
-                <Inventory focus={focus} onPreview={setPreview} onCraft={setCrafting} />
+                <Inventory focus={focus} onCraft={setCrafting} />
               </TabsContent>
               <TabsContent value="social" className="flex min-h-0 flex-col">
                 <Lobby />

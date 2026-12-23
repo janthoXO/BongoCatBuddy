@@ -46,7 +46,7 @@ One module per feature. Only when a feature has several real implementations it 
 `src/`
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
 - `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`, `Effects.tsx` (rockets, snowballs). Transparent cat window.
-- `menu/` - `Menu.tsx`: `Header` (cat, taps, chests, lobby) over two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Duplicates button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
+- `menu/` - `Menu.tsx`: `Header` (taps, chests, lobby) over two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Duplicates button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
 - `lib/` - `prefs.ts` (this window's copy of the prefs, `usePrefs`), `lobby.ts` (protocol, channels), `items.ts`, `score.ts` (our score, `useScore`).
 - `components/` - `CatFigure.tsx`, `EmoteParticle.tsx`, `ui/` (shadcn).
 
@@ -95,7 +95,7 @@ All settings are in the native menu on a right click on the tray icon; a right c
 
 ## Menu panel
 
-Hovering a tile tries the item on, on the header's cat (emotes show their art); a click wears it, a right click has Favorite / Hide.
+Hovering a tile tries the item on, on our cat on the overlay (emotes show their art above its head): the `try-on` event with the item, null = over. Never saved, so other players don't see it. The panel losing focus ends it too (from Rust, since a hidden page gets no pointer leave). A click wears it, a right click has Favorite / Hide.
 
 `show_menu` in `menu.rs`. Left click on tray icon toggles the panel, hung below the icon (above it when the tray sits in the bottom half, like Windows taskbar). The menu button on a cat (`open_menu`) opens it too. Hides on blur and on Escape. A tray click blurs the open panel first, so a click within 300 ms of that blur does not reopen it (`PANEL_HID`).
 

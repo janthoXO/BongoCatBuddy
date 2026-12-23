@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { NONE, QUALITIES, QUALITY_COLORS, craftable, isCosmetic, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
+import { NONE, QUALITIES, QUALITY_COLORS, craftable, isCosmetic, tryOn, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
 import { MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, tint } from "./ItemIcon";
@@ -45,12 +45,10 @@ const toggle = (list: number[], id: number) =>
 const segment =
   "h-7 rounded-md px-3 text-sm aria-pressed:bg-card dark:aria-pressed:bg-white/15 aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-card";
 
-/** Click wears an item or puts it in the emote wheel, right click marks it as favorite or hides it. */
-export function Inventory({ focus, onPreview, onCraft }: {
+/** Pointing at an item tries it on (see `tryOn`), a click wears it or puts it in the emote wheel, right click marks it as favorite or hides it. */
+export function Inventory({ focus, onCraft }: {
   /** an item to mark and scroll to (from the overlay), once per `k` */
   focus: { id: number; k: number } | null;
-  /** the item pointed at; null = none */
-  onPreview: (item: Item | null) => void;
   onCraft: (start: Recipe) => void;
 }) {
   const { owned, catalog } = useItems();
@@ -107,7 +105,6 @@ export function Inventory({ focus, onPreview, onCraft }: {
     setQualities([]);
     if (prefs.hidden.includes(it.id)) setShowHidden(true);
     setMarked(it.id);
-    onPreview(it);
     setTimeout(() => document.querySelector(`[data-item="${it.id}"]`)?.scrollIntoView({ block: "nearest" }), 50);
   }, [focus?.k, owned]);
 
@@ -116,13 +113,13 @@ export function Inventory({ focus, onPreview, onCraft }: {
     isCosmetic(i.slot)
       ? i.id === NONE ? !worn(i.slot) : prefs.equipped[i.slot] === i.id
       : prefs.emotes.includes(i.id);
-  useEffect(() => () => onPreview(null), []);
+  useEffect(() => () => tryOn(null), []);
 
   /** Equip/unequip or add/remove from the wheel. */
   function primary(item: Item) {
     setMarked(null);
     // taken off: show that, not the item still pointed at
-    onPreview(isEquipped(item) ? null : item);
+    tryOn(isEquipped(item) ? null : item);
     if (isCosmetic(item.slot)) {
       const { [item.slot]: _, ...rest } = prefs.equipped;
       update({ equipped: isEquipped(item) || item.id === NONE ? rest : { ...prefs.equipped, [item.slot]: item.id } });
@@ -208,7 +205,7 @@ export function Inventory({ focus, onPreview, onCraft }: {
           onValueChange={(v) => {
             if (!v[0]) return;
             setCategory(v[0] as Category);
-            onPreview(null);
+            tryOn(null);
           }}
           className="w-full rounded-lg bg-muted p-0.5"
         >
@@ -245,8 +242,8 @@ export function Inventory({ focus, onPreview, onCraft }: {
           <ContextMenu>
             <ContextMenuTrigger
               className="grid grid-cols-[repeat(auto-fill,64px)] justify-between gap-2.5 p-1.5 pr-3"
-              onPointerLeave={() => onPreview(null)}
-              onBlur={() => onPreview(null)}
+              onPointerLeave={() => tryOn(null)}
+              onBlur={() => tryOn(null)}
               onContextMenu={(e) => {
                 const id = Number((e.target as Element).closest<HTMLElement>("[data-item]")?.dataset.item ?? NONE);
                 if (id !== NONE) return setMenuFor(items.find((i) => i.id === id) ?? null);
@@ -264,8 +261,8 @@ export function Inventory({ focus, onPreview, onCraft }: {
                         data-item={i.id}
                         aria-label={i.name}
                         aria-pressed={isEquipped(i)}
-                        onPointerEnter={() => onPreview(i)}
-                        onFocus={() => onPreview(i)}
+                        onPointerEnter={() => tryOn(i)}
+                        onFocus={(e) => e.currentTarget.matches(":focus-visible") && tryOn(i)}
                         onClick={() => primary(i)}
                         style={tint(i.quality)}
                         className={cn(

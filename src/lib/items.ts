@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
 
 /** Raw item definition as Steam publishes it (see Rust `ItemDef`). */
 type RawDef = { id: number; name: string; kind: string; tags: string; name_color: string };
@@ -120,6 +120,9 @@ export function useItems() {
 }
 
 const FOCUS = "focus-item";
+/** Tries `item` on, on our cat on the overlay, until called with null. Nothing is saved, other players don't see it. */
+export const tryOn = (item: Item | null) => void emitTo("main", "try-on", item).catch(() => {});
+
 /** Opens the menu on the Wardrobe tab with item `id` selected. The menu window may not exist yet, so the id also waits in localStorage. */
 export function showItem(id: number) {
   try {
