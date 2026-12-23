@@ -26,8 +26,10 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 
 `src-tauri/src/`
 - `main.rs` - entry, calls `bongo_cat_buddy_lib::run()`.
-- `lib.rs` - app setup, command list, `Shared` state, Steam startup (`connect_steam`), main loop (Steam callbacks, taps to stats, lobby tick), small art / outfit / log commands.
+- `lib.rs` - app setup, command list, `Shared` state, Steam startup (`connect_steam`), main loop (Steam callbacks, taps to stats, lobby tick, player), small art / log commands.
 - `economy.rs` - score, inventory state, chests, crafting, emotes, background drop timers (`Ticker::tick`).
+- `prefs.rs` - all settings and local item state, saved in `<app data>/prefs.json` (dev builds: `prefs.dev.json`). See Prefs.
+- `player.rs` - what our player does without any window: lobby member data, rejoin last lobby, random outfit, outfit shared with the game. Runs in the main loop when something changed (`Player::touch`).
 - `overlay.rs` - overlay window setup, click-through and hover hit testing (`update_hit`, `set_hit_rects`).
 - `menu.rs` - tray icon and menu panel (`show_menu`, `open_menu`, `PANEL_HID`).
 - `window.rs` - what overlay and menu panel share: `over_fullscreen` (macOS only, no-op elsewhere).
@@ -45,8 +47,19 @@ One module per feature. Only when a feature has several real implementations it 
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
 - `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`, `Effects.tsx` (rockets, snowballs). Transparent cat window.
 - `menu/` - `Menu.tsx` tabs: `Inventory`, `Crafting`, `Lobby`, `Settings`. Window `menu` is a tray panel (380x600, no decorations), see below.
-- `lib/` - `prefs.ts` (settings, saved in localStorage, broadcast to all windows by "prefs" event), `lobby.ts` (protocol, channels), `items.ts`, `score.ts` (our score, `useScore`).
+- `lib/` - `prefs.ts` (this window's copy of the prefs, `usePrefs`), `lobby.ts` (protocol, channels), `items.ts`, `score.ts` (our score, `useScore`).
 - `components/` - `CatFigure.tsx`, `EmoteParticle.tsx`, `ui/` (shadcn).
+
+## Prefs
+
+Rust owns them (`prefs.rs`), so everything works with the overlay hidden. The overlay only renders: it sends clicks as commands and draws what events say.
+
+- Window start: `get_prefs` gives all, before the first render (`loadPrefs`). After that the `prefs` event carries `[window that asked or null, only the changed keys]`, null = none. The asking window skips its own, it shows the change already.
+- `set_prefs` takes a patch. A value that doesn't fit is skipped, alone. Rust changes go through `prefs::update`.
+- Before the file they lived in the web view's localStorage: with no file yet, the first `get_prefs` hands them over, and nothing in Rust acts on prefs before that.
+- New pref: add it to `Prefs` in both `prefs.rs` (with default) and `prefs.ts`.
+
+Chests: `open_chest` or a gift (channel 4) opens them in `economy.rs`, which also tells the lobby and wears the item. The `chest` event (`Opening`) tells the overlay to spin, pop up or show the error.
 
 ## Cat figure
 

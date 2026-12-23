@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Cosmetic } from "@/lib/items";
 
-/** Player settings and local item state, shared by all windows. Defaults follow the game. */
+/** Player settings and local item state. Rust owns them, with the defaults: keep in sync with prefs.rs. */
 export type Prefs = {
   /** size multiplier for every cat (ours and other players'), within CAT_SCALE */
   catScale: number;
@@ -66,68 +68,46 @@ export const CAT_SCALE = { min: 0.5, max: 4, step: 0.05 };
 export const MAX_WHEEL_EMOTES = 8;
 export const MAX_CATS = { min: 1, max: 50, step: 1 };
 
-const DEFAULTS: Prefs = {
-  catScale: 1,
-  lockPosition: false,
-  alwaysSolid: false,
-  altUsed: false,
-  flip: false,
-  ignoreMouse: false,
-  hideCounter: false,
-  autoEquipDrops: false,
-  randomOutfit: 0,
-  randomFavorites: false,
-  joinLastLobby: true,
-  hideLobbyCode: false,
-  catLayout: "row",
-  maxCats: 8,
-  multiplayerPopups: true,
-  receivePats: true,
-  muteChats: false,
-  shownNames: [],
-  hiddenPlayers: [],
-  catPos: {},
-  catOrder: [],
-  equipped: {},
-  emotes: [],
-  favorites: [],
-  hidden: [],
+let prefs: Prefs;
+const subs = new Set<() => void>();
+function apply(patch: object) {
+  prefs = { ...prefs, ...patch };
+  subs.forEach((f) => f());
+}
+
+/** Gets the prefs from Rust and follows their changes. Await it before anything renders. */
+export async function loadPrefs() {
+  let old: unknown;
+  try {
+    // where they lived before Rust had them; it takes these once, when it has no file yet
+    old = JSON.parse(localStorage.getItem("prefs") ?? "null");
+  } catch {
+    // no storage or not JSON: nothing to take over
+  }
+  const me = getCurrentWindow().label;
+  const early: object[] = [];
+  // our own changes show already (see `update`); null = back to none
+  await listen<[string | null, Record<string, unknown>]>("prefs", ({ payload: [from, patch] }) => {
+    if (from === me) return;
+    const p = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? undefined]));
+    if (prefs) apply(p);
+    else early.push(p);
+  });
+  prefs = await invoke<Prefs>("get_prefs", { old });
+  early.forEach(apply);
+}
+
+function update(patch: Partial<Prefs>) {
+  apply(patch);
+  // JSON drops undefined
+  const sent = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v ?? null]));
+  invoke("set_prefs", { patch: sent }).catch(() => {});
+}
+
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => void subs.delete(f);
 };
 
-const KEY = "prefs";
-
-/** v inside the range; not a number: the default */
-function clamp(v: unknown, r: { min: number; max: number }, def: number) {
-  return typeof v === "number" && !Number.isNaN(v) ? Math.min(r.max, Math.max(r.min, v)) : def;
-}
-
-function load(): Prefs {
-  try {
-    const p = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
-    p.catScale = clamp(p.catScale, CAT_SCALE, DEFAULTS.catScale);
-    p.maxCats = clamp(p.maxCats, MAX_CATS, DEFAULTS.maxCats);
-    return p;
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-/** Current prefs and an updater; updates are saved and broadcast to every window. */
-export function usePrefs(): [Prefs, (patch: Partial<Prefs>) => void] {
-  const [prefs, setPrefs] = useState(load);
-  useEffect(() => {
-    const un = listen<Prefs>("prefs", (e) => setPrefs(e.payload));
-    return () => void un.then((f) => f());
-  }, []);
-  const update = useCallback((patch: Partial<Prefs>) => {
-    const next = { ...load(), ...patch };
-    try {
-      localStorage.setItem(KEY, JSON.stringify(next));
-    } catch {
-      // storage unavailable: still apply for this session
-    }
-    setPrefs(next);
-    void emit("prefs", next);
-  }, []);
-  return [prefs, update];
-}
+/** Current prefs and an updater; updates are saved and reach every window. */
+export const usePrefs = () => [useSyncExternalStore(subscribe, () => prefs), update] as const;

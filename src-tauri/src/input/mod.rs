@@ -32,7 +32,7 @@ impl InputSink {
 
     /// `n` mouse buttons pressed.
     fn clicks(&self, n: u32) {
-        if !self.shared.overlay.ignore_mouse.load(Ordering::Relaxed) {
+        if !self.shared.prefs.ignore_mouse() {
             self.taps.fetch_add(n, Ordering::Relaxed);
         }
     }

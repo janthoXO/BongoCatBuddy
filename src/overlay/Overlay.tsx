@@ -2,10 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Heart, Menu, MessageCircle, PawPrint } from "lucide-react";
-import { useItems, COSMETICS, isCosmetic, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Item } from "@/lib/items";
-import { ALT, CAT_SCALE, MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
+import { useItems, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Item } from "@/lib/items";
+import { ALT, CAT_SCALE, MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { useScore } from "@/lib/score";
-import Chest, { type Won } from "./Chest";
+import Chest, { type Kind, type Opening, type Won } from "./Chest";
 import { clicks, look, shows, type CatState } from "./parts";
 import { Tag, type TagEvent } from "./Tag";
 import { invoke } from "@tauri-apps/api/core";
@@ -13,7 +13,6 @@ import { listen } from "@tauri-apps/api/event";
 import { CatFigure, FIGURE_W, figureH } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
 import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, swapCats, useLobby, type Member, type Target } from "@/lib/lobby";
-import { randomOutfit } from "@/lib/outfit";
 import { Effects, Held, targetAt, type Point, type Shot } from "./Effects";
 import { RemoteCat } from "./RemoteCat";
 import { maskOf, onMask, remeasure } from "@/lib/mask";
@@ -231,8 +230,8 @@ export default function Overlay() {
   const [hits, setHits] = useState<Record<string, number>>({});
   const [queue, setQueue] = useState<Popup[]>([]);
   const lobby = useLobby();
-  const [chestReady, setChestReady] = useState({ cosmetic: false, emote: false });
-  const [gift, setGift] = useState({ cosmetic: 0, emote: 0 });
+  // our chests: being opened right now, and how many were
+  const [chest, setChest] = useState({ cosmetic: { busy: false, opened: 0 }, emote: { busy: false, opened: 0 } });
   const [hearts, setHearts] = useState<number[]>([]);
   const [squish, setSquish] = useState(false);
   const [typing, setTyping] = useState(false);
@@ -253,7 +252,7 @@ export default function Overlay() {
     .map((id) => owned(id))
     .filter((i): i is Item => !!i)
     .slice(0, MAX_WHEEL_EMOTES);
-  const wheelKey = wheelItems.map((i) => i.id).join();
+  const holds = { cosmetic: (catalog?.get(CHEST_TOKEN)?.qty ?? 0) > 0, emote: (catalog?.get(EMOTE_CHEST_TOKEN)?.qty ?? 0) > 0 };
 
   const L = layout(prefs.catScale, !!bongos);
 
@@ -494,27 +493,9 @@ export default function Overlay() {
     invoke("set_hit_rects", { rects, solid, hold }).catch(() => {});
   });
 
-  // Multiplayer: what others see of us, and what they send us.
-  useEffect(() => {
-    if (!catalog) return;
-    const data = {
-      hat: String(hatItem?.id ?? -1),
-      skin: String(skin?.id ?? -1),
-      bongos: String(bongos?.id ?? -1),
-      // the game only shows emotes (and outfit items) it can check we own, see `lobby::proof`
-      item_proof_emotes: wheelItems.filter((i) => i.slot === "emote").map((i) => i.id).join(","),
-      chest_ready: String(chestReady.cosmetic),
-      emote_chest_ready: String(chestReady.emote),
-    };
-    invoke("lobby_set_me", { data }).catch(() => {});
-  }, [catalog, hatItem?.id, skin?.id, bongos?.id, wheelKey, chestReady]);
-  useEffect(() => {
-    if (prefs.joinLastLobby && prefs.lastLobby)
-      invoke("lobby_join_id", { id: prefs.lastLobby }).catch(() => update({ lastLobby: undefined }));
-  }, []);
+  // Multiplayer: what others send us. What they see of us is up to Rust (player.rs).
   useEffect(() => {
     if (!lobby) setAim(null);
-    if (lobby && lobby.id !== prefs.lastLobby) update({ lastLobby: lobby.id });
   }, [lobby?.id]);
   const getSquished = () => {
     setSquish(true);
@@ -531,12 +512,6 @@ export default function Overlay() {
         const k = ++seq.current;
         setHearts((h) => [...h, k]);
         setTimeout(() => setHearts((h) => h.filter((x) => x !== k)), 1500);
-      } else if (m.channel === CH.openChest) {
-        const [target, type] = m.message.split(":");
-        if (target === me) {
-          const kind = type === "1" ? "emote" : "cosmetic";
-          setGift((g) => ({ ...g, [kind]: g[kind] + 1 }));
-        }
       } else if (m.channel === CH.emote) {
         // the cat itself shows the other emotes (RemoteCat)
         const { catalog, shown } = live.current;
@@ -561,56 +536,6 @@ export default function Overlay() {
   };
 
   useEffect(() => {
-    invoke("set_ignore_mouse", { ignore: prefs.ignoreMouse }).catch(() => {});
-  }, [prefs.ignoreMouse]);
-
-  // Random outfit, like the game's hat randomizer: every N minutes another owned, not hidden
-  // hat, skin and bongos (only favorites if set). Reads the latest prefs/catalog so they don't restart the timer.
-  const outfit = useRef({ prefs, catalog });
-  outfit.current = { prefs, catalog };
-  useEffect(() => {
-    if (!prefs.randomOutfit) return;
-    const t = setInterval(() => {
-      const { prefs: p, catalog: c } = outfit.current;
-      if (!c) return;
-      update({ equipped: randomOutfit(p, c) });
-    }, prefs.randomOutfit * 60_000);
-    return () => clearInterval(t);
-  }, [prefs.randomOutfit]);
-
-  // The game keeps its outfit in its own prefs (equipped ids); we share it. Once Steam is up
-  // (catalog), take the game's when it changed since we last synced (worn in the game meanwhile),
-  // else it gets ours. Game not installed: Err, ours stays local only. Checked again on every start.
-  const [gameSync, setGameSync] = useState(false);
-  const askedGame = useRef(false);
-  const same = (a?: number[], b?: number[]) => !!a && !!b && a.join() === b.join();
-  useEffect(() => {
-    if (!catalog || askedGame.current) return;
-    askedGame.current = true;
-    invoke<number[] | null>("game_outfit")
-      .then((ids) => {
-        const g = ids && [...new Set(ids)].sort((a, b) => a - b);
-        if (g && !same(g, outfit.current.prefs.gameOutfit)) {
-          const equipped: Prefs["equipped"] = {};
-          for (const id of g) {
-            const slot = catalog.get(id)?.slot ?? null;
-            if (isCosmetic(slot)) equipped[slot] = id;
-          }
-          update({ equipped, gameOutfit: g });
-        }
-        setGameSync(true);
-      })
-      .catch(() => {});
-  }, [catalog]);
-  const wear = COSMETICS.flatMap((s) => prefs.equipped[s] ?? []).sort((a, b) => a - b);
-  useEffect(() => {
-    if (!gameSync || same(wear, prefs.gameOutfit)) return;
-    invoke("set_game_outfit", { ids: wear })
-      .then(() => update({ gameOutfit: wear }))
-      .catch(() => {});
-  }, [gameSync, wear.join()]);
-
-  useEffect(() => {
     invoke<string | null>("get_notice").then(setError).catch(() => {});
 
     const unlisten = [
@@ -619,24 +544,15 @@ export default function Overlay() {
       listen<string>("lobby-error", (e) => {
         tell(e.payload);
       }),
+      listen<Opening>("chest", ({ payload: { kind, busy, won, error } }) => {
+        setChest((c) => ({ ...c, [kind]: { busy, opened: c[kind].opened + Number(won.length > 0) } }));
+        setQueue((q) => [...q, ...won.map((w) => ({ k: ++seq.current, ...w }))]);
+        if (error) tell(error);
+      }),
     ];
     return () => unlisten.forEach((p) => p.then((f) => f()));
   }, []);
 
-
-  const onWon = (won: Won[]) => {
-    // the cosmetic first, the consumable an event adds after it
-    const extra = (w: Won) => Number(catalog?.get(w.id)?.slot === "consumable");
-    const items = [...won].sort((a, b) => extra(a) - extra(b));
-    setQueue((q) => [...q, ...items.map((w) => ({ k: ++seq.current, ...w }))]);
-    const equipped = { ...prefs.equipped };
-    for (const { id } of items) {
-      void lobbySend(CH.item, String(id));
-      const slot = catalog?.get(id)?.slot ?? null;
-      if (isCosmetic(slot)) equipped[slot] = id;
-    }
-    if (prefs.autoEquipDrops) update({ equipped });
-  };
   const head = queue[0];
   const won = head && (catalog?.get(head.id) ?? null);
 
@@ -802,28 +718,9 @@ export default function Overlay() {
           }
         : later);
   // what hangs off the score tag: the chests toward more screen room, the hover buttons the other way
-  const chests = (
-    <>
-      <Chest
-        kind="cosmetic"
-        onReady={(r) => setChestReady((c) => (c.cosmetic === r ? c : { ...c, cosmetic: r }))}
-        gift={gift.cosmetic}
-        tokens={catalog ? (catalog.get(CHEST_TOKEN)?.qty ?? 0) : null}
-        onWon={onWon}
-        onError={tell}
-        cat={mine}
-      />
-      <Chest
-        kind="emote"
-        onReady={(r) => setChestReady((c) => (c.emote === r ? c : { ...c, emote: r }))}
-        gift={gift.emote}
-        tokens={catalog ? (catalog.get(EMOTE_CHEST_TOKEN)?.qty ?? 0) : null}
-        onWon={onWon}
-        onError={tell}
-        cat={mine}
-      />
-    </>
-  );
+  const chests = (["cosmetic", "emote"] as Kind[]).map((kind) => (
+    <Chest key={kind} kind={kind} ready={holds[kind]} {...chest[kind]} cat={mine} />
+  ));
   const barTitle = `Click to ${prefs.hideCounter ? "always show" : "show only on hover"}`;
   const buttons = (
     <>
@@ -970,7 +867,7 @@ export default function Overlay() {
             <Tag
               rest={<ScoreText title={barTitle} />}
               cat={mine}
-              dots={[chestReady.cosmetic, chestReady.emote]}
+              dots={[holds.cosmetic && !chest.cosmetic.busy, holds.emote && !chest.emote.busy]}
               event={event}
               onClick={toggleBar}
               title={barTitle}

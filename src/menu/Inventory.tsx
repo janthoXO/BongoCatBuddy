@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { BanIcon, CheckIcon, DicesIcon, EyeIcon, EyeOffIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
 import { CatFigure } from "@/components/CatFigure";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +12,6 @@ import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { QUALITIES, QUALITY_COLORS, artUrl, isCosmetic, useItems, type Cosmetic, type Item, type Quality } from "@/lib/items";
-import { randomOutfit } from "@/lib/outfit";
 import { MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, qualityBadge, tint } from "./ItemIcon";
@@ -177,7 +177,7 @@ export function Inventory({ focus }: { focus?: { id: number; k: number } | null 
                 <Button
                   variant="ghost"
                   disabled={!catalog}
-                  onClick={() => catalog && update({ equipped: randomOutfit(prefs, catalog) })}
+                  onClick={() => void invoke("shuffle_outfit").catch(() => {})}
                   aria-label="Random outfit"
                   className="size-9 rounded-lg bg-card"
                 />

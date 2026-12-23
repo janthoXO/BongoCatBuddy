@@ -30,6 +30,13 @@ pub struct ItemDef {
     pub name_color: String,
 }
 
+impl ItemDef {
+    /// "hat", "skin", "bongos", "emote", "consumable", ...
+    pub fn slot(&self) -> Option<&str> {
+        self.tags.split(';').find_map(|t| t.strip_prefix("itemslot:"))
+    }
+}
+
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn inv() -> *mut sys::ISteamInventory {

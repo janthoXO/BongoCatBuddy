@@ -9,6 +9,8 @@ mod lobby;
 mod menu;
 mod opener;
 mod overlay;
+mod player;
+mod prefs;
 mod window;
 
 use std::path::PathBuf;
@@ -37,6 +39,8 @@ struct Shared {
     economy: economy::Economy,
     lobby: lobby::Lobby,
     overlay: overlay::Overlay,
+    player: player::Player,
+    prefs: prefs::Store,
 }
 
 type Sh<'a> = State<'a, Arc<Shared>>;
@@ -57,23 +61,6 @@ async fn item_art(app: AppHandle, state: Sh<'_>, name: String) -> Result<String,
 #[tauri::command]
 fn get_notice(state: Sh) -> Option<String> {
     state.notice.lock().unwrap().clone()
-}
-
-/// The game's equipped item ids; None when it has none stored. Err: game not installed.
-#[tauri::command]
-async fn game_outfit(state: Sh<'_>) -> Result<Option<Vec<i64>>, String> {
-    if !state.game_installed.load(Ordering::Relaxed) {
-        return Err("game not installed".into());
-    }
-    Ok(gameprefs::outfit())
-}
-
-#[tauri::command]
-async fn set_game_outfit(state: Sh<'_>, ids: Vec<i64>) -> Result<(), String> {
-    if !state.game_installed.load(Ordering::Relaxed) {
-        return Err("game not installed".into());
-    }
-    gameprefs::set_outfit(&ids).inspect_err(|e| log::warn!("game outfit not saved: {e}"))
 }
 
 const CDN: &str = "https://pub-d6170922fa31462fa15463d240b18424.r2.dev/";
@@ -175,6 +162,7 @@ pub fn run() {
             if let Some(art) = art::ensure(&app.path().app_data_dir()?, None) {
                 let _ = shared.art.set(art);
             }
+            prefs::load(&handle, &shared);
             app.manage(shared.clone());
             let (h, sh) = (handle.clone(), shared.clone());
             thread::spawn(move || connect_steam(&h, &sh));
@@ -197,10 +185,10 @@ pub fn run() {
             get_notice,
             economy::get_catalog,
             economy::get_inventory,
-            overlay::set_ignore_mouse,
-            game_outfit,
+            prefs::get_prefs,
+            prefs::set_prefs,
+            player::shuffle_outfit,
             item_art,
-            set_game_outfit,
             overlay::set_hit_rects,
             fetch_art,
             menu::open_menu,
@@ -216,7 +204,6 @@ pub fn run() {
             lobby::lobby_join_random,
             lobby::lobby_list,
             lobby::lobby_leave,
-            lobby::lobby_set_me,
             lobby::lobby_send,
             lobby::lobby_configure,
             lobby::lobby_friends,
@@ -240,6 +227,7 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
     let mut last_poll = Instant::now();
     let mut callbacks = None;
     let mut economy = economy::Ticker::new();
+    let mut player = player::Ticker::default();
 
     loop {
         thread::sleep(TICK);
@@ -257,5 +245,6 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
         client.run_callbacks();
         lobby::tick(client, &app, &sh.lobby, n as u32, &mut last_poll);
         economy.tick(&app, &sh, client);
+        player.tick(&app, &sh, client);
     }
 }

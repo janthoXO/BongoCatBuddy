@@ -1,6 +1,5 @@
 //! The full-screen overlay window: click-through and hover hit testing.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
@@ -9,7 +8,6 @@ use crate::{Sh, Shared, window};
 
 #[derive(Default)]
 pub struct Overlay {
-    pub ignore_mouse: AtomicBool,
     hit: Mutex<Hit>,
 }
 
@@ -84,11 +82,6 @@ pub fn setup(w: &WebviewWindow, shared: &Arc<Shared>) -> tauri::Result<()> {
         }
     });
     Ok(())
-}
-
-#[tauri::command]
-pub fn set_ignore_mouse(state: Sh, ignore: bool) {
-    state.overlay.ignore_mouse.store(ignore, Ordering::Relaxed);
 }
 
 /// The overlay's hover boxes by id and its solid (click-taking) rects, window-relative CSS px, the

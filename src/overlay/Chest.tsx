@@ -5,50 +5,37 @@ import { CHEST_PRICE } from "@/lib/items";
 import { useScore } from "@/lib/score";
 import { clicks, look, type CatState } from "./parts";
 
-/**
- * One chest shop bubble, shown while the player has a token of that kind (`tokens` is null until
- * the catalog is known).
- * When `gift` changes, another player paid for this chest: it opens for free if it is ready.
- */
+/** An item out of a chest; `fresh` = we didn't own one before. */
 export type Won = { id: number; fresh: boolean };
+export type Kind = "cosmetic" | "emote";
+/** Rust started to open one of our chests (`busy`), or is done: what was in it, or why not. */
+export type Opening = { kind: Kind; busy: boolean; won: Won[]; error: string | null };
 
-/** `cat`: what shows it goes by (see `parts.ts`). */
+/**
+ * One chest shop bubble, shown while the player has a token of that kind. Rust opens it, on a click
+ * here or for free when another player paid.
+ */
 export default function Chest({
-  kind, tokens, onWon, onError, onReady, gift, cat,
+  kind, ready, busy, opened, cat,
 }: {
-  kind: "cosmetic" | "emote";
-  tokens: number | null;
-  onWon: (won: Won[]) => void;
-  onError: (text: string) => void;
-  onReady: (ready: boolean) => void;
-  gift: number;
+  kind: Kind;
+  /** we have a token for it */
+  ready: boolean;
+  /** it is being opened */
+  busy: boolean;
+  /** how many of them were opened so far; each plays the animation */
+  opened: number;
+  /** what shows it goes by (see `parts.ts`) */
   cat: CatState;
 }) {
-  const ready = (tokens ?? 0) > 0;
-  const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(false);
   const [fx, setFx] = useState(0); // >0 while the purchase animation plays
-
   useEffect(() => {
-    onReady(ready && !busy);
-  }, [ready, busy]);
-
-  const open = async (gift: boolean) => {
-    setBusy(true);
-    try {
-      onWon(await invoke<Won[]>("open_chest", { kind, gift }));
-      setFx((n) => n + 1);
-      setTimeout(() => setFx(0), 1200);
-    } catch (e) {
-      onError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  useEffect(() => {
-    if (gift && ready && !busy) void open(true);
-  }, [gift]);
+    if (!opened) return;
+    setFx(opened);
+    const t = setTimeout(() => setFx(0), 1200);
+    return () => clearTimeout(t);
+  }, [opened]);
 
   const afford = useScore((s) => s !== null && s.current >= CHEST_PRICE);
   if (!ready && !fx) return null;
@@ -61,7 +48,7 @@ export default function Chest({
       setTimeout(() => setShake(false), 400);
       return;
     }
-    void open(false);
+    invoke("open_chest", { kind }).catch(() => {}); // the `chest` event tells
   };
 
   const emote = kind === "emote";

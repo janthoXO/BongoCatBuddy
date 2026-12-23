@@ -281,9 +281,7 @@ function Joined({ lobby, friends }: { lobby: LobbyState; friends: ReactNode }) {
     const hideCode = !lobby.code_hidden;
     if (await run("lobby_configure", { hideCode })) update({ hideLobbyCode: hideCode });
   };
-  const leave = async () => {
-    if (await run("lobby_leave")) update({ lastLobby: undefined });
-  };
+  const leave = () => run("lobby_leave");
   const toggleHidden = (id: string) =>
     update({ hiddenPlayers: prefs.hiddenPlayers.includes(id) ? prefs.hiddenPlayers.filter((h) => h !== id) : [...prefs.hiddenPlayers, id] });
   const icon = (id: number | null) => {
