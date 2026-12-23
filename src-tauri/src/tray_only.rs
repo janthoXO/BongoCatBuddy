@@ -8,7 +8,7 @@ use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 
 use crate::tray_cat::TrayCat;
-use crate::{Shared, window};
+use crate::{Shared, economy, offline, window};
 
 /// A paw stays down this long, like on the overlay (`HIT_MS`).
 const HIT: Duration = Duration::from_millis(100);
@@ -121,8 +121,8 @@ impl Ticker {
                 self.hit = Some((self.next, Instant::now()));
                 self.next = 1 - self.next;
             }
-            chests = sh.economy.openable();
-            title = sh.economy.taps().map(grouped).unwrap_or_default();
+            chests = economy::openable(sh);
+            title = offline::score(sh).map(|s| grouped(s.current)).unwrap_or_default();
             tooltip = match sh.notice.lock().unwrap().clone() {
                 Some(n) => n,
                 None if title.is_empty() => String::new(),

@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 
-use crate::{Shared, art, fetch, inventory};
+use crate::{Shared, art, offline};
 
 /// How often what we wear is compared, and how long until art that didn't load is tried again.
 const LOOK: Duration = Duration::from_millis(250);
 const RETRY: Duration = Duration::from_secs(300);
 
 /// Parts of the cat and of bongos, by file name.
-const PARTS: [&str; 4] = ["Left", "LeftPunch", "Right", "RightPunch"];
+pub const PARTS: [&str; 4] = ["Left", "LeftPunch", "Right", "RightPunch"];
 
 /// Layout like `CatFigure.tsx`, in px of the art (2 per unit): top left corner of each layer.
 const BODY: (usize, usize) = (20, 70);
@@ -105,27 +105,26 @@ fn wanted(sh: &Shared) -> Option<Look> {
     if !p.tray_skin {
         return None;
     }
-    let (catalog, stacks) = sh.economy.items();
-    let (catalog, stacks) = (catalog.as_ref()?, stacks.as_ref()?);
-    let worn = |on: bool, slot: &str| {
-        let id = *p.equipped.get(slot).filter(|_| on)?;
-        let def = catalog.iter().find(|d| d.id == id && inventory::count(stacks, id) > 0)?;
-        Some(def.name.replace(' ', ""))
-    };
-    Some(Look { skin: worn(true, "skin"), hat: worn(p.tray_hat, "hat"), bongos: worn(p.tray_bongos, "bongos") })
+    offline::with_items(sh, |catalog, own| {
+        let worn = |on: bool, slot: &str| {
+            let id = *p.equipped.get(slot).filter(|_| on)?;
+            Some(catalog.iter().find(|d| d.id == id && own(id))?.file_name())
+        };
+        Look { skin: worn(true, "skin"), hat: worn(p.tray_hat, "hat"), bongos: worn(p.tray_bongos, "bongos") }
+    })
 }
 
 fn load(app: &AppHandle, sh: &Shared, look: &Look) -> Result<Frames, String> {
-    let cdn = |name: String| decode(&fetch(&format!("{}{name}.png", crate::CDN))?);
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let read = |path: std::path::PathBuf| decode(&fs::read(path).map_err(|e| e.to_string())?);
+    let cdn = |name: String| read(art::cdn(&data, &name)?);
     let body = parts(|part| match &look.skin {
         Some(skin) => cdn(format!("{skin}{part}")),
         None => read(sh.art.get().ok_or("no game art")?.join(format!("cat{part}.png"))),
     })?;
     let hat = look.hat.clone().map(cdn).transpose()?;
     let bongos = look.bongos.as_ref().map(|name| {
-        let install = sh.install.get().filter(|d| !d.is_empty()).ok_or("game not installed")?;
-        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let install = sh.install.get().map_or("", |d| d);
         parts(|part| read(art::item(&data, install, &format!("{name}{part}")).map_err(|e| e.to_string())?))
     });
     Ok(draw(&body, hat.as_ref(), bongos.transpose()?.as_ref()))

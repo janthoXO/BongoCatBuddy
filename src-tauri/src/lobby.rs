@@ -23,6 +23,7 @@ use crate::{Shared, economy, inventory, prefs};
 
 const MAX_MEMBERS: u32 = 250;
 const TIMEOUT: Duration = Duration::from_secs(15);
+const NO_ANSWER: &str = "Steam didn't answer";
 const MEMBER_POLL: Duration = Duration::from_millis(500);
 /// Chat channels: 2 taps, 3 speech, 4 open chest for "<steamid>:<0 cosmetic|1 emote>",
 /// 5 got item, 6 emote, 7 reset leaderboard, 8 pat "<steamid>".
@@ -140,7 +141,7 @@ struct Msg {
 fn wait<T: Send + 'static>(start: impl FnOnce(mpsc::Sender<T>)) -> Result<T, String> {
     let (tx, rx) = mpsc::channel();
     start(tx);
-    rx.recv_timeout(TIMEOUT).map_err(|_| "Steam didn't answer".to_string())
+    rx.recv_timeout(TIMEOUT).map_err(|_| NO_ANSWER.to_string())
 }
 
 fn data(c: &Client, id: LobbyId, key: &str) -> Option<String> {
@@ -280,10 +281,14 @@ pub fn entered_now(lobby: &Lobby) -> Option<String> {
     lobby.entered.swap(false, Ordering::Relaxed).then(|| lobby.current())?.map(|id| id.raw().to_string())
 }
 
-/// Joins the lobby we were in when the app closed; false when that fails.
+/// Joins the lobby we were in when the app closed; false when it is gone, not when Steam is.
 pub fn rejoin(sh: &Shared, id: &str) -> bool {
     match (sh.steam.get(), id.parse()) {
-        (Some(c), Ok(id)) => join(c, &sh.lobby, LobbyId::from_raw(id)).is_ok(),
+        (Some(c), Ok(id)) => match join(c, &sh.lobby, LobbyId::from_raw(id)) {
+            Ok(()) => true,
+            Err(e) => e == NO_ANSWER || !c.user().logged_on(),
+        },
+        (None, _) => true,
         _ => false,
     }
 }
@@ -355,6 +360,8 @@ pub fn tick(c: &Client, app: &AppHandle, lobby: &Lobby, taps: u32, last_poll: &m
             let mut was = lobby.members.lock().unwrap();
             if *was != now {
                 c.friends().set_rich_presence("steam_player_group_size", Some(&now.len().to_string()));
+                // the game counts it too; Steam only lets it grow
+                economy::raise_stat(c, "MaxMultiplayerLobbySize", now.len() as i32);
                 *was = now;
                 lobby.dirty.store(true, Ordering::Relaxed);
                 // like the game: a new proof for whoever came in

@@ -1,12 +1,13 @@
-//! Reads and writes the real game's Unity PlayerPrefs `EQUIPPED_ITEMS_3`, so
-//! our client and the game share the equipped outfit. Also reads its favorites: a key
-//! `Favorite_<item id>` each, there or not.
+//! The real game's Unity PlayerPrefs, so our client and the game share what is worn, the emote wheel,
+//! outfit presets and favorites:
+//! - `EQUIPPED_ITEMS_3`: JSON array of the equipped item ids (hat, skin, bongos, any order; the game
+//!   reads each one's slot from its item). Old saves repeat ids, or hold -1.
+//! - `EQUIPPED_EMOTES_3`: JSON array of emote and consumable ids, in wheel order.
+//! - `PRESETS`: see `presets.rs`.
+//! - `Favorite_<item id>`: an int each, there or not.
 //!
-//! The value is a JSON array of the equipped item ids (hat, skin, bongos, any order;
-//! the game reads each one's slot from its item). Old saves repeat ids, or hold -1.
-//!
-//! Unity stores them differently per system: each has one file with `read(key)`, `write(key, value)` and
-//! `dump()` (all of them as text, a line each).
+//! Unity stores them differently per system: each has one file with `read`, `write`, `write_flag` and
+//! `dump` (all of them as text, a line each).
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
@@ -15,16 +16,40 @@ mod os;
 
 use crate::inventory::Def;
 
-const KEY: &str = "EQUIPPED_ITEMS_3";
+const OUTFIT: &str = "EQUIPPED_ITEMS_3";
+const EMOTES: &str = "EQUIPPED_EMOTES_3";
+const PRESETS: &str = "PRESETS";
 
 /// The game's equipped item ids. None when the game has never stored any.
-pub fn outfit() -> Option<Vec<Def>> {
-    parse(&os::read(KEY)?)
+pub fn outfit() -> Result<Option<Vec<Def>>, String> {
+    os::read(OUTFIT)?.map(|s| parse(&s)).transpose()
 }
 
 /// Stores the equipped item ids for the game.
 pub fn set_outfit(ids: &[Def]) -> Result<(), String> {
-    os::write(KEY, &serde_json::to_string(ids).unwrap())
+    os::write(OUTFIT, &serde_json::to_string(ids).unwrap())
+}
+
+/// The game's emote wheel. None when the game has never stored any.
+pub fn emotes() -> Result<Option<Vec<Def>>, String> {
+    os::read(EMOTES)?.map(|s| parse(&s)).transpose()
+}
+
+pub fn set_emotes(ids: &[Def]) -> Result<(), String> {
+    os::write(EMOTES, &serde_json::to_string(ids).unwrap())
+}
+
+/// The game's outfit presets as it stored them.
+pub fn presets() -> Result<Option<String>, String> {
+    os::read(PRESETS)
+}
+
+pub fn set_presets(json: &str) -> Result<(), String> {
+    os::write(PRESETS, json)
+}
+
+pub fn set_favorite(id: Def, on: bool) -> Result<(), String> {
+    os::write_flag(&format!("Favorite_{id}"), on)
 }
 
 /// The items marked as favorite in the game, sorted. None when its prefs can't be read.
@@ -43,8 +68,8 @@ fn parse_favorites(dump: &str) -> Vec<Def> {
     ids
 }
 
-fn parse(s: &str) -> Option<Vec<Def>> {
-    serde_json::from_str(s.trim()).ok()
+fn parse(s: &str) -> Result<Vec<Def>, String> {
+    serde_json::from_str(s.trim()).map_err(|e| e.to_string())
 }
 
 /// Unity's PlayerPrefs value name: `<key>_h<djb2-xor hash of key>`.
@@ -59,8 +84,8 @@ mod tests {
 
     #[test]
     fn parse_and_format() {
-        assert_eq!(parse("[267,416,267,416]\n"), Some(vec![267, 416, 267, 416]));
-        assert_eq!(parse("nope"), None);
+        assert_eq!(parse("[267,416,267,416]\n"), Ok(vec![267, 416, 267, 416]));
+        assert!(parse("nope").is_err());
     }
 
     #[test]

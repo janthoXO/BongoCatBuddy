@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::inventory::Def;
+use crate::presets::Preset;
 use crate::{Sh, Shared};
 
 type Pos = (f64, f64);
@@ -50,6 +51,8 @@ pub struct Prefs {
     pub equipped: Outfit,
     pub game_outfit: Option<Vec<Def>>,
     pub emotes: Vec<Def>,
+    pub game_emotes: Option<Vec<Def>>,
+    pub presets: Vec<Preset>,
     pub favorites: Vec<Def>,
     pub game_favorites: Vec<Def>,
     pub hidden: Vec<Def>,
@@ -100,6 +103,8 @@ impl Default for Prefs {
             equipped: Outfit::new(),
             game_outfit: None,
             emotes: vec![],
+            game_emotes: None,
+            presets: vec![],
             favorites: vec![],
             game_favorites: vec![],
             hidden: vec![],
@@ -158,15 +163,7 @@ fn path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn save(app: &AppHandle, p: &Prefs) {
-    let write = || -> Result<(), String> {
-        let path = path(app)?;
-        fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        // written aside and moved in, so a crash never leaves half a file
-        let tmp = path.with_extension("tmp");
-        fs::write(&tmp, serde_json::to_vec(p).unwrap()).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())
-    };
-    if let Err(e) = write() {
+    if let Err(e) = path(app).and_then(|to| crate::write_whole(&to, &serde_json::to_vec(p).unwrap())) {
         log::warn!("prefs not saved: {e}");
     }
 }

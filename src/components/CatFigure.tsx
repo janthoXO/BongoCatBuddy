@@ -1,5 +1,6 @@
 import { useEffect, useState, type HTMLAttributes } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { artUrl, type Item } from "@/lib/items";
 import { remeasure } from "@/lib/mask";
 
@@ -16,10 +17,25 @@ function loadDrums(item: Item) {
           .then((f) => [part, convertFileSrc(f)])
           .catch(() => [part, ""]),
       ),
-    ).then(Object.fromEntries);
+    ).then((parts) => {
+      if (parts.some(([, url]) => !url)) drums.delete(name); // try again next time
+      return Object.fromEntries(parts);
+    });
     drums.set(name, p);
   }
   return p;
+}
+
+// One `online` listener for all cats of the window.
+const reconnects = new Set<() => void>();
+let listening = false;
+function onReconnect(f: () => void) {
+  if (!listening) {
+    listening = true;
+    void listen<boolean>("online", (e) => e.payload && reconnects.forEach((g) => g()));
+  }
+  reconnects.add(f);
+  return () => void reconnects.delete(f);
 }
 import catLeft from "@/assets/placeholder/catLeft.svg";
 import catLeftPunch from "@/assets/placeholder/catLeftPunch.svg";
@@ -78,13 +94,34 @@ type Props = {
 export function CatFigure({ unit, skin, hat, bongos, left = false, right = false, flip = false, style, ...rest }: Props) {
   const [base, setBase] = useState<Record<Part, string>>(placeholders);
   const [broken, setBroken] = useState<Set<string>>(new Set());
+  // CDN urls that failed to load -> the sprite from Rust's disk cache
+  const [cached, setCached] = useState<Record<string, string>>({});
+  const [retry, setRetry] = useState(0);
   useEffect(() => void loadBaseArt().then(setBase), []);
+  useEffect(
+    () =>
+      onReconnect(() => {
+        setBroken((s) => (s.size ? new Set() : s));
+        setRetry((n) => n + 1);
+      }),
+    [],
+  );
   const [drumArt, setDrumArt] = useState<{ id: number; urls: Record<string, string> } | null>(null);
   useEffect(() => {
     if (bongos) void loadDrums(bongos).then((urls) => setDrumArt({ id: bongos.id, urls }));
-  }, [bongos?.id]);
+  }, [bongos?.id, retry]);
 
-  const ok = (url?: string) => (url && !broken.has(url) ? url : undefined);
+  const ok = (url?: string) => {
+    const src = url && (cached[url] ?? url);
+    return src && !broken.has(src) ? src : undefined;
+  };
+  function failed(url: string) {
+    const fail = () => setBroken((s) => new Set(s).add(url));
+    if (!url.startsWith("https://")) return fail(); // already a local file
+    invoke<string>("cdn_art", { name: url.slice(url.lastIndexOf("/") + 1, -".png".length) })
+      .then((f) => setCached((c) => ({ ...c, [url]: convertFileSrc(f) })))
+      .catch(fail);
+  }
   // Skin and bongo parts use the same names as the base art: <Name>Left, <Name>LeftPunch, ...
   const body = (part: string) => ok(skin && artUrl(skin, part)) ?? base[`cat${part}` as Part];
   const drum = (part: string) => (bongos && drumArt?.id === bongos.id ? ok(drumArt.urls[part]) : undefined);
@@ -127,7 +164,7 @@ export function CatFigure({ unit, skin, hat, bongos, left = false, right = false
             src={url}
             alt=""
             draggable={false}
-            onError={() => setBroken((s) => new Set(s).add(url))}
+            onError={() => failed(url)}
             className={`pointer-events-none absolute ${show ? "" : "invisible"}`}
             style={{
               left: (OX + at.x - 64) * unit,

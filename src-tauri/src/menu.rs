@@ -142,7 +142,7 @@ fn current(app: &AppHandle, sh: &Shared) -> Vec<Entry> {
         app.available_monitors().unwrap_or_default().iter().filter_map(|m| m.name().cloned()).collect();
     screens.sort_by_key(|n| Some(n) != primary.as_ref());
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
-    entries(&sh.prefs.get().unwrap_or_default(), &screens, autostart, sh.economy.openable())
+    entries(&sh.prefs.get().unwrap_or_default(), &screens, autostart, economy::openable(sh))
 }
 
 /// The menu's share of the main loop: a new tray menu when what it shows changed.

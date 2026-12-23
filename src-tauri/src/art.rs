@@ -8,6 +8,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// (texture name in the game, file name we write). Item art comes from the CDN, but
 /// bongo parts are only in the game, see `item`.
@@ -88,6 +89,22 @@ pub fn item(app_data: &Path, install_dir: &str, name: &str) -> io::Result<PathBu
     let tmp = dir.join(format!("{name}.tmp"));
     write_png(&mut File::open(data.join(format!("{ASSETS}.resS")))?, offset, &tmp)?;
     fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+/// The item CDN's sprite `name` (e.g. `PartyHat`), kept in `<app_data>/art/cdn` so it is there offline too.
+// ponytail: never cleaned up; only what our cat wore lands here, ~30 KB each
+pub fn cdn(app_data: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', ':', '?', '#', '%']) {
+        return Err("bad sprite name".into());
+    }
+    // one at a time: two for the same sprite would write the same file
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    let path = app_data.join("art/cdn").join(format!("{name}.png"));
+    if !path.exists() {
+        crate::write_whole(&path, &crate::fetch(&format!("{}{name}.png", crate::CDN))?)?;
+    }
     Ok(path)
 }
 

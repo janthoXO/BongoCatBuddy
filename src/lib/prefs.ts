@@ -4,6 +4,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Cosmetic } from "@/lib/items";
 
+/** An outfit preset, as the game's own JSON has it; "none" is -1 for hat and skin, 0 for bongos. */
+export type Preset = { SkinItemId: number; HatItemId: number; BongosItemId: number };
+
 /** Player settings and local item state. Rust owns them, with the defaults: keep in sync with prefs.rs. */
 export type Prefs = {
   /** size multiplier for every cat (ours and other players'), within CAT_SCALE */
@@ -63,8 +66,12 @@ export type Prefs = {
   gameOutfit?: number[];
   /** emote/consumable ids shown in the emote wheel */
   emotes: number[];
+  /** the game's own emote wheel when we last synced */
+  gameEmotes?: number[];
+  /** outfit presets shared with the game, newest first; change them with `set_preset` only */
+  presets: Preset[];
   favorites: number[];
-  /** the game's own favorites when we last looked */
+  /** the game's own favorites when we last synced (they sync both ways) */
   gameFavorites: number[];
   hidden: number[];
 };

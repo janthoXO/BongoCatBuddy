@@ -7,7 +7,7 @@ use std::ffi::{CStr, CString};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use steamworks_sys as sys;
 
 pub type Def = i32;
@@ -19,7 +19,7 @@ pub struct Stack {
     pub qty: u32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct ItemDef {
     pub id: Def,
     pub name: String,
@@ -31,6 +31,11 @@ pub struct ItemDef {
 }
 
 impl ItemDef {
+    /// What its sprites are called, before the part.
+    pub fn file_name(&self) -> String {
+        self.name.replace(' ', "")
+    }
+
     /// "hat", "skin", "bongos", "emote", "consumable", ...
     pub fn slot(&self) -> Option<&str> {
         self.tags.split(';').find_map(|t| t.strip_prefix("itemslot:"))
