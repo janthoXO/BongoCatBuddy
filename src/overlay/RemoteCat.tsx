@@ -35,7 +35,7 @@ export function RemoteCat({
   prefs: Prefs;
   /** the mouse is over this cat's box (CSS :hover is unreliable in the click-through overlay) */
   hovered: boolean;
-  /** hovered while clicks go through it (Alt not held) */
+  /** see-through: hovered while clicks go through it (Alt not held), or another cat dropped here swaps with it */
   ghost: boolean;
   /** the name tag always shows, else only on hover; clicking it calls `onToggleName` */
   pinned: boolean;
@@ -53,8 +53,8 @@ export function RemoteCat({
   room: number;
   /** snowballs that hit this cat so far; each squishes it */
   hits: number;
-  /** free layout: start dragging on pointer down; `wasDragged()` is true right after a drag so the click is not a pat */
-  drag?: { onPointerDown: (e: React.PointerEvent) => void; wasDragged: () => boolean };
+  /** start dragging on pointer down; `wasDragged()` is true right after a drag so the click is not a pat */
+  drag: { onPointerDown: (e: React.PointerEvent) => void; wasDragged: () => boolean };
 }) {
   const id = member.id;
 
@@ -251,9 +251,9 @@ export function RemoteCat({
       <div
         className={`pointer-events-auto absolute transition-opacity ${ghost ? GHOST : ""}`}
         style={{ left: (L.w - L.figW) / 2, top: L.top, width: L.figW, height: L.figH }}
-        onPointerDown={drag?.onPointerDown}
+        onPointerDown={drag.onPointerDown}
         onClick={() => {
-          if (drag?.wasDragged()) return;
+          if (drag.wasDragged()) return;
           doSquish();
           burst();
           void lobbySend(CH.pat, id);

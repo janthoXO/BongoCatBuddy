@@ -3,7 +3,7 @@ import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Heart, Menu, MessageCircle, PawPrint } from "lucide-react";
 import { useItems, COSMETICS, isCosmetic, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Item } from "@/lib/items";
-import { ALT, MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
+import { ALT, CAT_SCALE, MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
 import { useScore } from "@/lib/score";
 import Chest, { type Won } from "./Chest";
 import { GHOST, Tag, type TagEvent } from "./Tag";
@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { CatFigure, FIGURE_W, figureH } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
-import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, useLobby, type Member, type Target } from "@/lib/lobby";
+import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, swapCats, useLobby, type Member, type Target } from "@/lib/lobby";
 import { randomOutfit } from "@/lib/outfit";
 import { Effects, Held, targetAt, type Point, type Shot } from "./Effects";
 import { RemoteCat } from "./RemoteCat";
@@ -218,6 +218,9 @@ export default function Overlay() {
   // lowest screen y any tag shows or grows to (see `Tag`)
   const [reach, setReach] = useState(0);
   const dragged = useRef(false);
+  // Alt + scroll changes the size right now
+  const [resizing, setResizing] = useState(false);
+  const resize = useRef({ raw: 1, timer: 0 }); // `raw`: the size before rounding to a step
   const [particles, setParticles] = useState<Particle[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
   // the snowball being dragged out of the emote bar, in screen px
@@ -318,6 +321,15 @@ export default function Overlay() {
     ...placed.map((o) => ({ id: o.m.id, ...o.fig, x: o.at[0] + o.fig.x, y: o.at[1] + o.fig.y })),
   ];
 
+  // A friend's cat dragged onto another friend's: letting go swaps them.
+  const held = placed.find((o) => o.m.id === drag?.id);
+  const swapWith = held && placed.find((o) =>
+    o !== held &&
+    Math.abs(held.at[0] - o.at[0]) < held.r.figW / 3 &&
+    Math.abs(held.at[1] - o.at[1]) < held.r.figH / 3)?.m.id;
+  const swap = useRef(swapWith);
+  swap.current = swapWith;
+
   // The window covers just the cats. Moving its left/top edge makes the cats jump for a frame
   // or two (the window moves before WebKit repaints), so drags avoid that: our cat alone drags
   // the whole window natively; with other cats the window first stretches over the screen once
@@ -332,7 +344,7 @@ export default function Overlay() {
     return { x, y, w: Math.min(S.w, r.x + r.w) - x, h: Math.min(S.h, r.y + r.h) - y };
   };
   // Rockets and snowballs fly over the whole screen: the window covers it that long, like in a drag.
-  const full = !!drag || !!aim || shots.length > 0;
+  const full = !!drag || !!aim || resizing || shots.length > 0;
   const want = fit(full ? { x: 0, y: 0, w: S.w, h: S.h } : tight);
   const wantKey = [want.x, want.y, want.w, want.h].map(Math.round).join();
   useEffect(() => {
@@ -382,7 +394,8 @@ export default function Overlay() {
 
   /**
    * Drags a box with the pointer, snapping to the screen and the other cats unless Shift is held;
-   * under 4px of movement it stays a click (see `dragged`).
+   * under 4px of movement it stays a click (see `dragged`). In a row or column another cat goes
+   * back to its spot, unless dropped on one to swap with.
    */
   const startDrag = (id: string, from: Pos, w: number, h: number, fig: Rect) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
@@ -411,10 +424,43 @@ export default function Overlay() {
       setDrag(null);
       if (!last) return;
       const p = clamp([from[0] + last.dx, from[1] + last.dy], w, h);
-      update(id === "me" ? { myPos: p } : { catPos: { ...pinned, [id]: p } });
+      const other = swap.current;
+      if (id === "me") update({ myPos: p });
+      else if (free) update({ catPos: other ? { ...pinned, [id]: pinned[other], [other]: pinned[id] } : { ...pinned, [id]: p } });
+      else if (other && lobby) update({ catOrder: swapCats(lobby.members.filter((m) => m.id !== lobby.me), prefs.catOrder, id, other) });
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+  };
+
+  /**
+   * Alt + scroll over a cat resizes all of them, each around its feet. The window covers the screen
+   * meanwhile, like in a drag, and keeps the mouse when a shrinking cat leaves the cursor.
+   */
+  const onWheel = (e: React.WheelEvent) => {
+    if (!(alt || resizing) || pressed || drag || aim || nativeFrom) return;
+    // a long bubble scrolls instead
+    if (!resizing && (e.target as Element).closest("[data-hit^='tag:']")?.querySelector(".tag-fade")) return;
+    const r = resize.current;
+    if (!r.timer) r.raw = prefs.catScale;
+    clearTimeout(r.timer);
+    r.timer = setTimeout(() => {
+      r.timer = 0;
+      setResizing(false);
+    }, 600);
+    setResizing(true);
+    r.raw = Math.min(CAT_SCALE.max, Math.max(CAT_SCALE.min, r.raw - e.deltaY * 0.001)); // a wheel notch: ~10%
+    const next = Number((Math.round(r.raw / CAT_SCALE.step) * CAT_SCALE.step).toFixed(2));
+    if (next === prefs.catScale) return;
+    const move = ([x, y]: Pos, from: Pos, to: Pos): Pos => [x + from[0] - to[0], y + from[1] - to[1]];
+    const myFeet = (l: typeof L0): Pos => [l.w / 2, l.boxH - ART_END * l.u];
+    const feet = (l: typeof R): Pos => [l.w / 2, l.figH - ART_END * l.u];
+    const [L1, R1] = [layout(next), remoteLayout(next)];
+    update({
+      catScale: next,
+      myPos: move(prefs.myPos ?? myBase, myFeet(L0), myFeet(L1)),
+      catPos: Object.fromEntries(Object.entries(prefs.catPos).map(([id, p]) => [id, move(p, feet(R), feet(R1))])),
+    });
   };
 
   // Tell Rust where the boxes are after every render that moved one. Rust hovers the first rect
@@ -451,7 +497,7 @@ export default function Overlay() {
     const low = Math.ceil(oy + Math.max(0, ...[...document.querySelectorAll("[data-extent]")].map((el) => el.getBoundingClientRect().bottom)));
     if (low !== reach) setReach(low);
     // letting go of Alt meanwhile must not end it
-    const hold = pressed || !!drag || !!aim || !!nativeFrom;
+    const hold = pressed || !!drag || !!aim || !!nativeFrom || resizing;
     const json = JSON.stringify([rects, solid, hold]);
     if (json === lastHit.current) return;
     lastHit.current = json;
@@ -684,9 +730,9 @@ export default function Overlay() {
   const rowTop = TOP + L.boxH - ART_END * L.u + 2;
   // Hovered while clicks go through it: see-through, but its tag, emote bar and buttons still show.
   const ghost = (id: string) =>
-    !prefs.alwaysSolid && !alt && !drag && !aim && !nativeFrom && (hover === id || hover === `tag:${id}`);
+    !prefs.alwaysSolid && !alt && !drag && !aim && !nativeFrom && !resizing && (hover === id || hover === `tag:${id}`);
   const ghostMe = ghost("me");
-  const notice = flash ?? error ?? (ghostMe && !prefs.altUsed ? `Hold ${ALT} to grab the cats` : null);
+  const notice = resizing ? `${Math.round(prefs.catScale * 100)}%` : flash ?? error ?? (ghostMe && !prefs.altUsed ? `Hold ${ALT} to grab the cats` : null);
   useEffect(() => {
     if (alt && !prefs.altUsed && !prefs.alwaysSolid) update({ altUsed: true });
   }, [alt]);
@@ -815,7 +861,7 @@ export default function Overlay() {
   const islandH = Math.max((occ.me?.y ?? TOP) - 4 - islandTop, 48);
 
   return (
-    <main className="relative h-svh w-svw overflow-hidden">
+    <main className="relative h-svh w-svw overflow-hidden" onWheel={onWheel}>
       {placed.map(({ m, r, fig, base, at: [x, y] }) => (
         <RemoteCat
           key={m.id}
@@ -823,7 +869,7 @@ export default function Overlay() {
           catalog={catalog}
           prefs={prefs}
           hovered={hover === m.id || hover === `tag:${m.id}`}
-          ghost={ghost(m.id)}
+          ghost={ghost(m.id) || swapWith === m.id}
           tagHeld={hover === `tag:${m.id}`}
           room={Math.min(x - ox + r.w / 2, (win?.w ?? want.w) - (x - ox + r.w / 2))}
           pinned={prefs.shownNames.includes(m.id)}
@@ -835,7 +881,7 @@ export default function Overlay() {
           hits={hits[m.id] ?? 0}
           x={x - ox}
           y={y - oy}
-          drag={free ? { onPointerDown: startDrag(m.id, base, r.w, r.h, fig), wasDragged: () => dragged.current } : undefined}
+          drag={{ onPointerDown: startDrag(m.id, base, r.w, r.h, fig), wasDragged: () => dragged.current }}
         />
       ))}
       <div data-hit="me" className="absolute" style={{ left: me[0] - ox, top: me[1] - oy, width: L.w, height: L.h }}>

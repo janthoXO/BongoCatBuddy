@@ -85,7 +85,7 @@ export function Settings() {
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="flex flex-col gap-6 p-1 pr-3 pb-4">
-        <Section title="Cat" footer={`Clicks go through the cats; hold ${ALT} to grab, pat or click them. With it held, click your score or a name to show it always or only on hover, right-click for this menu. Random outfit skips hidden items.`}>
+        <Section title="Cat" footer={`Clicks go through the cats; hold ${ALT} to grab, pat or click them. With it held, scroll to resize, click your score or a name to show it always or only on hover, right-click for this menu. Random outfit skips hidden items.`}>
           <Range label="Size" range={CAT_SCALE} value={prefs.catScale} format={(v) => `${Math.round(v * 100)}%`} onCommit={(v) => update({ catScale: v })} />
           {screens.length > 1 && (
             <Choice
@@ -117,7 +117,7 @@ export function Settings() {
           <Toggle label="Random outfit: only favorites" checked={prefs.randomFavorites} onChange={set("randomFavorites")} />
         </Section>
 
-        <Section title="Multiplayer" footer="Drag players in the Lobby tab to set their order.">
+        <Section title="Multiplayer" footer="Drag a friend's cat onto another to swap them, or players in the Lobby tab to set their order.">
           <Choice
             label="Layout"
             value={prefs.catLayout}
