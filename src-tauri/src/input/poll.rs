@@ -20,9 +20,10 @@ const KEY_DOWN: u32 = 10;
 /// left, right, other: (CGMouseButton, its mouse-down CGEventType)
 const BUTTONS: [(u32, u32); 3] = [(0, 1), (1, 3), (2, 25)];
 const CAPS: u64 = 1 << 16;
+const SHIFT: u64 = 1 << 17;
 const ALT: u64 = 1 << 19;
 /// shift, control, option, command
-const MODIFIERS: u64 = 1 << 17 | 1 << 18 | ALT | 1 << 20;
+const MODIFIERS: u64 = SHIFT | 1 << 18 | ALT | 1 << 20;
 
 #[repr(C)]
 struct CGPoint {
@@ -54,7 +55,7 @@ fn counter(event: u32) -> u32 {
     unsafe { CGEventSourceCounterForEventType(SESSION, event) }
 }
 
-/// Global logical px, like rdev's mouse moves.
+/// Global points, like rdev's mouse moves.
 fn cursor() -> Option<(f64, f64)> {
     unsafe {
         let e = CGEventCreate(std::ptr::null());
@@ -139,6 +140,7 @@ pub fn run(sink: &InputSink) -> ! {
 
         let old_flags = flags;
         flags = unsafe { CGEventSourceFlagsState(SESSION) };
+        sink.alt(flags & ALT != 0);
 
         let count = counter(KEY_DOWN);
         let pressed = spread.update(now, count.wrapping_sub(keys)) + modifiers_pressed(old_flags, flags);
@@ -153,12 +155,12 @@ pub fn run(sink: &InputSink) -> ! {
             clicks[i] = count;
         }
         if was_down && !buttons[0].down {
-            sink.left_up(flags & ALT != 0);
+            sink.left_up(flags & SHIFT != 0);
         }
 
         sink.keys(pressed);
         sink.clicks(clicked);
-        if moved || pressed > 0 || clicked > 0 {
+        if moved || flags != old_flags || pressed > 0 || clicked > 0 {
             last_input = now;
         }
     }

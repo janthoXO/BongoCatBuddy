@@ -14,7 +14,7 @@ use std::thread;
 use tauri::{AppHandle, Emitter};
 
 use crate::Shared;
-use crate::overlay::update_hit;
+use crate::overlay::{set_alt, update_hit};
 
 /// Where every input source reports to.
 #[derive(Clone)]
@@ -37,16 +37,21 @@ impl InputSink {
         }
     }
 
-    /// The cursor moved, in global logical px.
+    /// The cursor moved, to a global position as the OS counts it: physical px, but points on macOS.
     fn cursor(&self, x: f64, y: f64) {
         update_hit(&self.app, &self.shared.overlay, Some((x, y)));
     }
 
+    /// Alt / Option pressed or released: held, the cats are solid (see `overlay`)
+    fn alt(&self, down: bool) {
+        set_alt(&self.app, &self.shared.overlay, down);
+    }
+
     /// Left button released. Ends a native window drag, which the page itself never sees;
-    /// `alt` held = no snapping.
-    fn left_up(&self, alt: bool) {
+    /// `shift` held = no snapping.
+    fn left_up(&self, shift: bool) {
         if self.shared.overlay.hovering() {
-            let _ = self.app.emit_to("main", "mouse-up", alt);
+            let _ = self.app.emit_to("main", "mouse-up", shift);
         }
     }
 }

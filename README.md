@@ -18,13 +18,13 @@ It is a lightweight Tauri app (Rust and the system web view), not a game engine.
 
 ## Features
 
-- **Desktop pet overlay.** A transparent, always-on-top cat that taps with every global key press and mouse click, in any app. Click the cat to always show your score or only on hover, right-click it for the menu. Cat size, flip, screen choice and whether mouse clicks count are configurable.
+- **Desktop pet overlay.** A transparent, always-on-top cat that taps with every global key press and mouse click, in any app. Cats are ghosts: clicks go through them to the app below, and a hovered cat turns see-through, with only its chest, chat and menu buttons clickable. Hold Option (macOS) or Alt (Windows) to make cats solid: drag them, pat them, right-click for the menu, click your score to always show it or only on hover. Prefer that all the time? Turn on **Always solid** in Settings. Shift while dragging turns snapping off. Cat size, flip, screen choice and whether mouse clicks count are configurable.
 - **Tray menu.** Click the tray (menu bar) icon for a small panel with your items, crafting, lobbies and settings. It closes when you click elsewhere.
 - **Real Steam progress.** The app talks to Steam directly through the Steamworks API, so taps, score and stats count for your Steam account in the real game.
 - **Inventory, chests and crafting.** Browse your hats, skins, bongos and emotes with a live preview on your cat. When a cosmetic or emote chest is ready, it appears next to your score (1000 taps each). Craft new items from duplicates.
-- **Cosmetics and emotes.** Equip hats, skins and bongos (or wear no hat or no bongos), or let a random outfit change every 15, 30 or 60 minutes. Shuffle it any time with the dice button. Pick favorite emotes; they pop up in a small bar above your cat when you hover it. Click a rocket to fire it across the screen, drag a snowball onto another cat to throw it.
+- **Cosmetics and emotes.** Equip hats, skins and bongos (or wear no hat or no bongos), or let a random outfit change every 15, 30 or 60 minutes. Shuffle it any time with the dice button. Pick favorite emotes; they pop up in a small bar above your cat when you hover it. With Option / Alt held, click a rocket to fire it across the screen, drag a snowball onto another cat to throw it.
 - **Multiplayer lobbies.** Join the game's Steam lobbies by code, join a random lobby, pick from the public list, or invite online Steam friends. A lobby holds up to 250 members. Other players' cats appear on your screen and yours on theirs, with a 💤 when someone is away. As host you can hide the lobby code.
-- **Social extras.** Pat other cats, send chat bubbles, see what others get from chests, and gift a chest to another player for 1000 taps.
+- **Social extras.** Pat other cats (with Option / Alt held), send chat bubbles, see what others get from chests, and gift a chest to another player for 1000 taps.
 - **Light on memory.** The overlay window is only as big as the box around the cats, not the whole screen. In a dev build that is about 118 MB in total, against about 330 MB for a full-screen overlay. A side-by-side comparison with the game is planned in [#14](https://github.com/janthoXO/BongoCatBuddy/issues/14).
 
 ## Install
@@ -54,8 +54,8 @@ Download `BongoCatBuddy_<version>_x64-setup.exe` from Releases and run it. The i
 ## Quick start
 
 1. Start Steam.
-2. Launch BongoCatBuddy. The cat appears on your screen.
-3. Click the tray (menu bar) icon to open the menu. Right-clicking your cat opens it too.
+2. Launch BongoCatBuddy. The cat appears on your screen. Hold Option (macOS) or Alt (Windows) to grab it.
+3. Click the tray (menu bar) icon to open the menu. The menu button on a hovered cat opens it too.
 4. The menu has Items, Craft, Lobby and Settings tabs.
 5. To play with others, open the **Lobby** tab and join by code, join random, or pick a public lobby.
 
@@ -85,7 +85,7 @@ Release builds exist for macOS on Apple Silicon and Windows x64. Intel Macs and 
 
 No. It works right after install. Without the permission, Buddy can only read how many keys were pressed, never which ones. macOS updates that count only every half second, so the cat reacts to keys up to about a second late. Clicks and modifier keys (Shift, Option and so on) react right away. All taps still count, and a held key counts once.
 
-If you want the cat to react to keys instantly, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart Buddy. With the permission, Buddy uses key events only to count presses, ignore auto-repeat and see whether Option is held. It does not store or send which keys you pressed.
+If you want the cat to react to keys instantly, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart Buddy. With the permission, Buddy uses key events only to count presses, ignore auto-repeat and see whether Option (cats turn solid) or Shift (no snapping while dragging) is held. It does not store or send which keys you pressed.
 
 ### How much memory does it use?
 

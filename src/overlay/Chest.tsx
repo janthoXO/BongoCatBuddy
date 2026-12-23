@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Gift, Loader2, Smile } from "lucide-react";
 import { CHEST_PRICE } from "@/lib/items";
+import { useScore } from "@/lib/score";
 
 /**
  * One chest shop bubble, shown while the player has a token of that kind (`tokens` is null until
@@ -12,11 +13,10 @@ export type Won = { id: number; fresh: boolean };
 
 /** `compact`: invisible (the bar it hangs off is collapsed, see `CollapsedTag`) but still there, so the layout stays put. */
 export default function Chest({
-  kind, tokens, score, onWon, onReady, gift, compact,
+  kind, tokens, onWon, onReady, gift, compact,
 }: {
   kind: "cosmetic" | "emote";
   tokens: number | null;
-  score: number | null;
   onWon: (won: Won[]) => void;
   onReady: (ready: boolean) => void;
   gift: number;
@@ -50,8 +50,8 @@ export default function Chest({
     if (gift && ready && !busy) void open(true);
   }, [gift]);
 
+  const afford = useScore((s) => s !== null && s.current >= CHEST_PRICE);
   if (!ready && !fx && !err) return null;
-  const afford = score !== null && score >= CHEST_PRICE;
 
   const click = (e: React.MouseEvent) => {
     e.stopPropagation();

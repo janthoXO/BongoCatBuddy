@@ -6,7 +6,8 @@ import type { Prefs } from "@/lib/prefs";
 import { CH, MAX_SPEECH, lobbySend, onLobbyMsg, outfitOf, parseEmote, remoteLayout, type Member } from "@/lib/lobby";
 import { CatFigure } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
-import { Tag, type TagEvent } from "./Tag";
+import { remeasure } from "@/lib/mask";
+import { GHOST, Tag, type TagEvent } from "./Tag";
 
 const HIT_MS = 100;
 const AFK_MS = 120_000; // no taps for this long: away, like the game
@@ -17,6 +18,7 @@ export function RemoteCat({
   catalog,
   prefs,
   hovered,
+  ghost,
   pinned,
   onToggleName,
   chestsRight,
@@ -33,6 +35,8 @@ export function RemoteCat({
   prefs: Prefs;
   /** the mouse is over this cat's box (CSS :hover is unreliable in the click-through overlay) */
   hovered: boolean;
+  /** hovered while clicks go through it (Alt not held) */
+  ghost: boolean;
   /** the name tag always shows, else only on hover; clicking it calls `onToggleName` */
   pinned: boolean;
   onToggleName: () => void;
@@ -81,11 +85,13 @@ export function RemoteCat({
     setHearts((h) => [...h, ...add]);
     setTimeout(() => setHearts((h) => h.filter((x) => !add.includes(x))), 1000);
   };
-  const doSquish = () =>
-    squishEl.current?.animate(
+  const doSquish = () => {
+    const a = squishEl.current?.animate(
       [{ transform: "scale(1)" }, { transform: "scale(1.15, 0.85)", offset: 0.2 }, { transform: "scale(0.9, 1.1)", offset: 0.55 }, { transform: "scale(1)" }],
       { duration: 700, easing: "ease-out" },
     );
+    if (a) a.onfinish = remeasure; // the overlay may have measured it squished
+  };
 
   useEffect(() => {
     if (hits) doSquish();
@@ -243,7 +249,7 @@ export function RemoteCat({
       }}
     >
       <div
-        className="pointer-events-auto absolute"
+        className={`pointer-events-auto absolute transition-opacity ${ghost ? GHOST : ""}`}
         style={{ left: (L.w - L.figW) / 2, top: L.top, width: L.figW, height: L.figH }}
         onPointerDown={drag?.onPointerDown}
         onClick={() => {
@@ -296,7 +302,8 @@ export function RemoteCat({
             title={`Click to ${pinned ? "show only on hover" : "always show"}`}
             max={L.w - 8}
             hit={`tag:${member.id}`}
-            held={tagHeld}
+            ghost={ghost}
+            held={tagHeld && !ghost}
             room={room}
             sides={chestsRight ? [null, chestPills] : [chestPills, null]}
           />

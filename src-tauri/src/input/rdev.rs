@@ -11,15 +11,24 @@ pub fn run(sink: InputSink) -> Result<(), ListenError> {
     // auto-repeat sends more presses of a key that is already held
     let mut held = HashSet::new();
     listen(move |e| match e.event_type {
-        EventType::KeyPress(k) if held.insert(k) => sink.keys(1),
+        EventType::KeyPress(k) => {
+            if held.insert(k) {
+                sink.keys(1);
+            }
+            if matches!(k, Key::Alt | Key::AltGr) {
+                sink.alt(true);
+            }
+        }
         EventType::KeyRelease(k) => {
             held.remove(&k);
+            if matches!(k, Key::Alt | Key::AltGr) {
+                sink.alt(held.contains(&Key::Alt) || held.contains(&Key::AltGr));
+            }
         }
         EventType::ButtonPress(_) => sink.clicks(1),
-        // ponytail: rdev reports macOS points, which match logical px; check units if Windows/Linux builds matter
         EventType::MouseMove { x, y } => sink.cursor(x, y),
         EventType::ButtonRelease(Button::Left) => {
-            sink.left_up(held.contains(&Key::Alt) || held.contains(&Key::AltGr));
+            sink.left_up(held.contains(&Key::ShiftLeft) || held.contains(&Key::ShiftRight));
         }
         _ => {}
     })

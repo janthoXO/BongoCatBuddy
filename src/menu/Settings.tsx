@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { CAT_SCALE, MAX_CATS, usePrefs, type Prefs } from "@/lib/prefs";
+import { ALT, CAT_SCALE, MAX_CATS, usePrefs, type Prefs } from "@/lib/prefs";
 
 /** One line of a grouped list: label left, control right. */
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -85,7 +85,7 @@ export function Settings() {
   return (
     <ScrollArea className="min-h-0 flex-1">
       <div className="flex flex-col gap-6 p-1 pr-3 pb-4">
-        <Section title="Cat" footer="Click your score (or another player's name) to always show it or only on hover. Right-click it to open this menu. Random outfit skips hidden items.">
+        <Section title="Cat" footer={`Clicks go through the cats; hold ${ALT} to grab, pat or click them. With it held, click your score or a name to show it always or only on hover, right-click for this menu. Random outfit skips hidden items.`}>
           <Range label="Size" range={CAT_SCALE} value={prefs.catScale} format={(v) => `${Math.round(v * 100)}%`} onCommit={(v) => update({ catScale: v })} />
           {screens.length > 1 && (
             <Choice
@@ -97,6 +97,7 @@ export function Settings() {
           )}
           <Toggle label="Flip" checked={prefs.flip} onChange={set("flip")} />
           <Toggle label="Lock position" checked={prefs.lockPosition} onChange={set("lockPosition")} />
+          <Toggle label="Always solid" checked={prefs.alwaysSolid} onChange={set("alwaysSolid")} />
           <Toggle label="Count mouse clicks" checked={!prefs.ignoreMouse} onChange={(v) => update({ ignoreMouse: !v })} />
           <Toggle label="Wear new hats, skins and bongos" checked={prefs.autoEquipDrops} onChange={set("autoEquipDrops")} />
           <Row label="Random outfit">
