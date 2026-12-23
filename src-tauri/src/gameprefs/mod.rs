@@ -11,20 +11,22 @@
 #[cfg_attr(not(any(target_os = "macos", windows)), path = "other.rs")]
 mod os;
 
+use crate::inventory::Def;
+
 const KEY: &str = "EQUIPPED_ITEMS_3";
 
 /// The game's equipped item ids. None when the game has never stored any.
-pub fn outfit() -> Option<Vec<i64>> {
+pub fn outfit() -> Option<Vec<Def>> {
     parse(&os::read(KEY)?)
 }
 
 /// Stores the equipped item ids for the game.
-pub fn set_outfit(ids: &[i64]) -> Result<(), String> {
+pub fn set_outfit(ids: &[Def]) -> Result<(), String> {
     os::write(KEY, &serde_json::to_string(ids).unwrap())
 }
 
-fn parse(s: &str) -> Option<Vec<i64>> {
-    serde_json::from_str::<Vec<i64>>(s.trim()).ok()
+fn parse(s: &str) -> Option<Vec<Def>> {
+    serde_json::from_str(s.trim()).ok()
 }
 
 /// Unity's PlayerPrefs value name: `<key>_h<djb2-xor hash of key>`.

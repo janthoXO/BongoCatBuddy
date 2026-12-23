@@ -19,7 +19,7 @@ use steamworks::{
 use steamworks_sys as sys;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::{inventory, Shared};
+use crate::{Shared, economy, inventory, prefs};
 
 const MAX_MEMBERS: u32 = 250;
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -27,6 +27,8 @@ const MEMBER_POLL: Duration = Duration::from_millis(500);
 /// Chat channels: 2 taps, 3 speech, 4 open chest for "<steamid>:<0 cosmetic|1 emote>",
 /// 5 got item, 6 emote, 7 reset leaderboard, 8 pat "<steamid>".
 const CH_TAPS: i32 = 2;
+pub const CH_OPEN_CHEST: i32 = 4;
+pub const CH_ITEM: i32 = 5;
 /// The game drops a frame's taps instead of sending 8 or more.
 const MAX_TAPS_PER_MSG: u32 = 7;
 
@@ -64,6 +66,8 @@ pub struct Lobby {
     me: Mutex<BTreeMap<String, String>>,
     members: Mutex<Vec<SteamId>>,
     dirty: AtomicBool,
+    /// We just entered `current` (see `entered_now`).
+    entered: AtomicBool,
     /// What the last proof covered (`proof_key`) and when it is due again.
     proof: Mutex<Option<(String, Instant)>>,
 }
@@ -268,6 +272,20 @@ fn entered(c: &Client, lobby: &Lobby, id: LobbyId) {
     c.friends().set_rich_presence("steam_player_group", Some(&raw));
     lobby.members.lock().unwrap().clear();
     lobby.dirty.store(true, Ordering::Relaxed);
+    lobby.entered.store(true, Ordering::Relaxed);
+}
+
+/// The raw id of the lobby we are in, once each time we enter one.
+pub fn entered_now(lobby: &Lobby) -> Option<String> {
+    lobby.entered.swap(false, Ordering::Relaxed).then(|| lobby.current())?.map(|id| id.raw().to_string())
+}
+
+/// Joins the lobby we were in when the app closed; false when that fails.
+pub fn rejoin(sh: &Shared, id: &str) -> bool {
+    match (sh.steam.get(), id.parse()) {
+        (Some(c), Ok(id)) => join(c, &sh.lobby, LobbyId::from_raw(id)).is_ok(),
+        _ => false,
+    }
 }
 
 /// Joins in the background (for Steam invites, which arrive inside a callback).
@@ -295,6 +313,9 @@ pub fn register(c: &Client, app: &AppHandle) -> Vec<CallbackHandle> {
         let raw = cc.matchmaking().get_lobby_chat_entry(m.lobby, m.chat_id, &mut buf);
         let text = String::from_utf8_lossy(raw);
         if let Ok(w) = serde_json::from_str::<Wire>(text.trim_end_matches('\0')) {
+            if w.channel == CH_OPEN_CHEST {
+                economy::gifted(&a, &s, &cc.user().steam_id().raw().to_string(), &w.message);
+            }
             let _ = a.emit("lobby-msg", Msg { from: m.user.raw().to_string(), channel: w.channel, message: w.message });
         }
     });
@@ -554,26 +575,24 @@ pub async fn lobby_list(app: AppHandle, skip: Vec<String>) -> Result<LobbyPage, 
 
 #[tauri::command]
 pub async fn lobby_leave(app: AppHandle) -> Result<(), String> {
-    run(app, |c, l| Ok(leave_current(c, l))).await
+    run(app.clone(), |c, l| Ok(leave_current(c, l))).await?;
+    // left on purpose: not back there on the next start
+    prefs::update(&app, &app.state::<Arc<Shared>>(), |p| p.last_lobby = None);
+    Ok(())
 }
 
 /// Sets our member data (`hat`, `skin`, `chest_ready`, ...) now and for later lobbies.
-#[tauri::command]
-pub async fn lobby_set_me(app: AppHandle, data: BTreeMap<String, String>) -> Result<(), String> {
-    run(app, move |c, l| {
-        let id = l.current();
-        let mut me = l.me.lock().unwrap();
-        for (k, v) in data {
-            if let Some(id) = id
-                && me.get(&k) != Some(&v)
-            {
-                c.matchmaking().set_lobby_member_data(id, &k, &v);
-            }
-            me.insert(k, v);
+pub fn set_me(c: &Client, l: &Lobby, data: BTreeMap<String, String>) {
+    let id = l.current();
+    let mut me = l.me.lock().unwrap();
+    for (k, v) in data {
+        if let Some(id) = id
+            && me.get(&k) != Some(&v)
+        {
+            c.matchmaking().set_lobby_member_data(id, &k, &v);
         }
-        Ok(())
-    })
-    .await
+        me.insert(k, v);
+    }
 }
 
 #[tauri::command]

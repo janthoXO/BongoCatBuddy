@@ -1,15 +1,15 @@
 //! Score, inventory, chests, crafting and emotes, with the game's background timers.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use steamworks::Client;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::inventory::{self, Def, ItemDef, Stack};
-use crate::{Sh, Shared, lobby};
+use crate::{Sh, Shared, lobby, player, prefs};
 
 /// Same cap the game uses before an i32 stat would overflow.
 const MAX_STAT: i32 = 2_147_483_646;
@@ -65,9 +65,37 @@ pub struct Economy {
     stacks: Mutex<Option<Vec<Stack>>>,
     /// Serializes inventory changes so two clicks can't spend the same items.
     busy: Mutex<()>,
+    /// Chests being opened right now, by `Kind`.
+    opening: Mutex<[bool; 2]>,
+}
+
+/// The two chests; the number is how the game's lobby messages name them.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Cosmetic = 0,
+    Emote = 1,
+}
+
+impl Kind {
+    fn token(self) -> Def {
+        [CHEST_TOKEN, EMOTE_CHEST_TOKEN][self as usize]
+    }
 }
 
 impl Economy {
+    /// The item definitions and our stacks, each None until Steam delivered it. Holds both locks:
+    /// drop them before anything that changes items.
+    pub fn items(&self) -> (MutexGuard<'_, Option<Vec<ItemDef>>>, MutexGuard<'_, Option<Vec<Stack>>>) {
+        (self.catalog.lock().unwrap(), self.stacks.lock().unwrap())
+    }
+
+    /// Chests we have a token for and aren't opening already, by `Kind`.
+    pub fn chests_ready(&self, stacks: &[Stack]) -> [bool; 2] {
+        let opening = *self.opening.lock().unwrap();
+        [Kind::Cosmetic, Kind::Emote].map(|k| !opening[k as usize] && inventory::count(stacks, k.token()) > 0)
+    }
+
     /// Our item instances for `defs`, one each; items we don't own are left out.
     pub fn instances(&self, defs: &[Def]) -> Result<Vec<u64>, String> {
         let stacks = self.stacks.lock().unwrap();
@@ -92,7 +120,7 @@ pub fn get_inventory(state: Sh) -> Option<Vec<Owned>> {
 }
 
 /// An item out of a chest; `fresh` = we didn't own one before.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Won {
     id: Def,
     fresh: bool,
@@ -109,58 +137,110 @@ fn chest_items(result: &[Stack], before: &[Stack]) -> Vec<Won> {
         .collect()
 }
 
-/// Opens a chest ("cosmetic" or "emote") for CHEST_PRICE taps, or for free when another
-/// player gifted it (they paid). Returns the items won.
-#[tauri::command]
-pub async fn open_chest(app: AppHandle, kind: String, gift: Option<bool>) -> Result<Vec<Won>, String> {
-    let gift = gift.unwrap_or(false);
-    blocking(app, move |app, sh| {
-        let (recipe, token) = match kind.as_str() {
-            "cosmetic" => (20, CHEST_TOKEN),
-            "emote" => (34, EMOTE_CHEST_TOKEN),
-            _ => return Err("unknown chest".into()),
-        };
-        if !gift && !affordable(sh) {
-            return Err("Not enough taps".into());
-        }
-        let stacks = sh.economy.stacks.lock().unwrap().clone().ok_or("Inventory not loaded yet")?;
-        let mut inputs = Vec::new();
-        for def in [token, ACHIEVEMENT_TOKEN, MANUAL_TOKEN] {
-            inputs.extend(inventory::pick(&stacks, def, 1).ok_or("No chest token yet")?);
-        }
-        log::info!("open {kind} chest: recipe {recipe}, inputs {inputs:?}");
-        let result = inventory::exchange(recipe, &inputs);
-        exchanged(app, sh, &inputs, &result);
-        // `stacks` is from before the exchange (the inventory event already went out, so the UI can't tell)
-        let won = chest_items(&result?, &stacks);
-        if won.is_empty() {
-            return Err("The chest was empty".into());
-        }
-        // Like the game: taps are only spent once Steam confirmed the exchange.
-        if !gift {
-            spend(app, sh, CHEST_PRICE);
-        }
-        for _ in &won {
-            bump_stat(sh, "TotalItems");
-        }
-        Ok(won)
-    })
-    .await
+/// A chest starts to open (`busy`) or is done: with what was in it, or why not. The `chest` event.
+#[derive(Clone, Serialize)]
+struct Opening {
+    kind: Kind,
+    busy: bool,
+    won: Vec<Won>,
+    error: Option<String>,
 }
 
-/// Pays CHEST_PRICE taps to open another player's ready chest ("cosmetic" or "emote") for them.
-#[tauri::command]
-pub async fn gift_chest(app: AppHandle, target: String, kind: String) -> Result<(), String> {
-    blocking(app, move |app, sh| {
-        let kind = match kind.as_str() {
-            "cosmetic" => 0,
-            "emote" => 1,
-            _ => return Err("unknown chest".into()),
+/// Opens a chest for CHEST_PRICE taps, or for free when another player gifted it (they paid). The
+/// lobby hears what we got, and we wear it if set to. Returns the items won, the cosmetic first.
+fn open(app: &AppHandle, sh: &Shared, kind: Kind, gift: bool) -> Result<Vec<Won>, String> {
+    if std::mem::replace(&mut sh.economy.opening.lock().unwrap()[kind as usize], true) {
+        return Err("Already opening that chest".into());
+    }
+    let tell = |busy, r: &Result<Vec<Won>, String>| {
+        sh.player.touch();
+        let _ = app.emit(
+            "chest",
+            Opening { kind, busy, won: r.clone().unwrap_or_default(), error: r.as_ref().err().cloned() },
+        );
+    };
+    tell(true, &Ok(vec![]));
+    let won = locked(sh, || unpack(app, sh, kind, gift));
+    sh.economy.opening.lock().unwrap()[kind as usize] = false;
+    if let Ok(won) = &won {
+        for w in won {
+            lobby::send_current(sh.steam.get().unwrap(), &sh.lobby, lobby::CH_ITEM, &w.id.to_string());
+        }
+        let worn: Vec<(String, Def)> = {
+            let catalog = sh.economy.catalog.lock().unwrap();
+            let catalog = catalog.as_deref().unwrap_or_default();
+            won.iter().filter_map(|w| Some((player::cosmetic(w.id, catalog)?.to_string(), w.id))).collect()
         };
+        prefs::update(app, sh, |p| {
+            if p.auto_equip_drops {
+                p.equipped.extend(worn);
+            }
+        });
+    }
+    tell(false, &won);
+    won
+}
+
+fn unpack(app: &AppHandle, sh: &Shared, kind: Kind, gift: bool) -> Result<Vec<Won>, String> {
+    let recipe = [20, 34][kind as usize];
+    if !gift && !affordable(sh) {
+        return Err("Not enough taps".into());
+    }
+    let stacks = sh.economy.stacks.lock().unwrap().clone().ok_or("Inventory not loaded yet")?;
+    let mut inputs = Vec::new();
+    for def in [kind.token(), ACHIEVEMENT_TOKEN, MANUAL_TOKEN] {
+        inputs.extend(inventory::pick(&stacks, def, 1).ok_or("No chest token yet")?);
+    }
+    log::info!("open {kind:?} chest: recipe {recipe}, inputs {inputs:?}");
+    let result = inventory::exchange(recipe, &inputs);
+    exchanged(app, sh, &inputs, &result);
+    // `stacks` is from before the exchange (the inventory event already went out, so the UI can't tell)
+    let mut won = chest_items(&result?, &stacks);
+    if won.is_empty() {
+        return Err("The chest was empty".into());
+    }
+    // the consumable an event adds goes last
+    won.sort_by_key(|w| is_consumable(sh, w.id));
+    // Like the game: taps are only spent once Steam confirmed the exchange.
+    if !gift {
+        spend(app, sh, CHEST_PRICE);
+    }
+    for _ in &won {
+        bump_stat(sh, "TotalItems");
+    }
+    Ok(won)
+}
+
+#[tauri::command]
+pub async fn open_chest(app: AppHandle, kind: Kind) -> Result<Vec<Won>, String> {
+    off_main(app, move |app, sh| open(app, sh, kind, false)).await
+}
+
+/// "<steam id>:<0 cosmetic|1 emote>": the sender paid to open that player's chest.
+fn parse_gift(message: &str, me: &str) -> Option<Kind> {
+    let (target, kind) = message.split_once(':')?;
+    (target == me).then_some(if kind == "1" { Kind::Emote } else { Kind::Cosmetic })
+}
+
+/// An `open chest` lobby message: opens ours, if it is meant for us and the chest is ready.
+pub fn gifted(app: &AppHandle, sh: &Arc<Shared>, me: &str, message: &str) {
+    let Some(kind) = parse_gift(message, me) else { return };
+    let ready = sh.economy.stacks.lock().unwrap().as_ref().is_some_and(|s| sh.economy.chests_ready(s)[kind as usize]);
+    if ready {
+        let (app, sh) = (app.clone(), sh.clone());
+        // waits for Steam, whose callbacks run on this thread
+        thread::spawn(move || open(&app, &sh, kind, true));
+    }
+}
+
+/// Pays CHEST_PRICE taps to open another player's ready chest for them.
+#[tauri::command]
+pub async fn gift_chest(app: AppHandle, target: String, kind: Kind) -> Result<(), String> {
+    blocking(app, move |app, sh| {
         if !affordable(sh) {
             return Err("Not enough taps".into());
         }
-        if !lobby::send_current(sh.steam.get().unwrap(), &sh.lobby, 4, &format!("{target}:{kind}")) {
+        if !lobby::send_current(sh.steam.get().unwrap(), &sh.lobby, lobby::CH_OPEN_CHEST, &format!("{target}:{}", kind as i32)) {
             return Err("Not in a lobby".into());
         }
         spend(app, sh, CHEST_PRICE);
@@ -228,15 +308,7 @@ pub async fn craft(app: AppHandle, recipe: Def, items: Vec<(Def, u32)>) -> Resul
 pub async fn use_emote(app: AppHandle, def: Def) -> Result<(), String> {
     blocking(app, move |app, sh| {
         bump_stat(sh, "EmotesUsed");
-        let consumable = sh
-            .economy
-            .catalog
-            .lock()
-            .unwrap()
-            .iter()
-            .flatten()
-            .any(|d| d.id == def && d.tags.split(';').any(|t| t == "itemslot:consumable"));
-        if consumable {
+        if is_consumable(sh, def) {
             let stacks = sh.economy.stacks.lock().unwrap().clone().unwrap_or_default();
             let (instance, qty) = inventory::pick(&stacks, def, 1).ok_or("You don't own that item")?[0];
             let result = inventory::consume(instance, qty);
@@ -248,25 +320,38 @@ pub async fn use_emote(app: AppHandle, def: Def) -> Result<(), String> {
     .await
 }
 
-/// Runs an inventory-changing operation off the async runtime, one at a time.
-async fn blocking<T: Send + 'static>(
+fn is_consumable(sh: &Shared, def: Def) -> bool {
+    sh.economy.catalog.lock().unwrap().iter().flatten().any(|d| d.id == def && d.slot() == Some("consumable"))
+}
+
+/// Runs an inventory-changing operation, one at a time.
+fn locked<T>(sh: &Shared, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if sh.steam.get().is_none() {
+        return Err("Steam not available".into());
+    }
+    let _guard = sh.economy.busy.lock().unwrap();
+    f().inspect_err(|e| log::warn!("command failed: {e}"))
+}
+
+/// Runs `f` off the async runtime; it may wait on Steam.
+async fn off_main<T: Send + 'static>(
     app: AppHandle,
     f: impl FnOnce(&AppHandle, &Shared) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let sh = app.state::<Arc<Shared>>().inner().clone();
-        if sh.steam.get().is_none() {
-            return Err("Steam not available".into());
-        }
-        let _guard = sh.economy.busy.lock().unwrap();
-        let r = f(&app, &sh);
-        if let Err(e) = &r {
-            log::warn!("command failed: {e}");
-        }
-        r
+        f(&app, &sh)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Both: an inventory-changing command.
+async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    f: impl FnOnce(&AppHandle, &Shared) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    off_main(app, move |app, sh| locked(sh, || f(app, sh))).await
 }
 
 fn owned(stacks: &[Stack]) -> Vec<Owned> {
@@ -290,6 +375,7 @@ fn exchanged(app: &AppHandle, sh: &Shared, inputs: &[(u64, u32)], result: &Resul
         inventory::apply(s, inputs, items);
         owned(s)
     };
+    sh.player.touch();
     let _ = app.emit("inventory", now);
 }
 
@@ -300,6 +386,7 @@ pub fn refresh(app: &AppHandle, sh: &Shared) {
             log::info!("inventory loaded: {} stacks", stacks.len());
             let _ = app.emit("inventory", owned(&stacks));
             *sh.economy.stacks.lock().unwrap() = Some(stacks);
+            sh.player.touch();
         }
         Err(e) => log::warn!("inventory refresh failed: {e}"),
     }
@@ -354,6 +441,7 @@ impl Ticker {
             log::info!("item catalog loaded: {} definitions", defs.len());
             let _ = app.emit("catalog", &defs);
             *sh.economy.catalog.lock().unwrap() = Some(defs);
+            sh.player.touch();
         }
 
         // Stats arrive shortly after init; taps made before that are kept in `pending`.
@@ -437,6 +525,14 @@ mod tests {
         let result = [s(1850), s(MANUAL_TOKEN), s(21), s(ACHIEVEMENT_TOKEN), s(CHEST_TOKEN)];
         assert_eq!(chest_items(&result, &[s(1850)]), [Won { id: 1850, fresh: false }, Won { id: 21, fresh: true }]);
         assert!(chest_items(&[s(MANUAL_TOKEN)], &[]).is_empty());
+    }
+
+    #[test]
+    fn gift_only_for_us() {
+        assert_eq!(parse_gift("765:0", "765"), Some(Kind::Cosmetic));
+        assert_eq!(parse_gift("765:1", "765"), Some(Kind::Emote));
+        assert_eq!(parse_gift("766:1", "765"), None);
+        assert_eq!(parse_gift("765", "765"), None);
     }
 
     #[test]
