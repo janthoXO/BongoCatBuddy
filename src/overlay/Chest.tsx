@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Gift, Loader2, Smile } from "lucide-react";
 import { CHEST_PRICE } from "@/lib/items";
 import { useScore } from "@/lib/score";
+import { clicks, look, type CatState } from "./parts";
 
 /**
  * One chest shop bubble, shown while the player has a token of that kind (`tokens` is null until
@@ -11,9 +12,9 @@ import { useScore } from "@/lib/score";
  */
 export type Won = { id: number; fresh: boolean };
 
-/** `compact`: invisible (the bar it hangs off is collapsed, see `CollapsedTag`) but still there, so the layout stays put. */
+/** `cat`: what shows it goes by (see `parts.ts`). */
 export default function Chest({
-  kind, tokens, onWon, onError, onReady, gift, compact,
+  kind, tokens, onWon, onError, onReady, gift, cat,
 }: {
   kind: "cosmetic" | "emote";
   tokens: number | null;
@@ -21,7 +22,7 @@ export default function Chest({
   onError: (text: string) => void;
   onReady: (ready: boolean) => void;
   gift: number;
-  compact: boolean;
+  cat: CatState;
 }) {
   const ready = (tokens ?? 0) > 0;
   const [busy, setBusy] = useState(false);
@@ -73,10 +74,11 @@ export default function Chest({
       {(ready || fx > 0) && (
         <button
           type="button"
+          {...clicks("chest")}
           onClick={click}
           title={title}
           className={`pill flex size-6 items-center justify-center transition-opacity ${
-            compact && !busy && !fx ? "opacity-0" : afford ? "" : "opacity-50"
+            (!busy && !fx && look("chest", cat)) || (afford ? "" : "opacity-50")
           } ${shake ? "chest-shake" : ""} ${fx ? "chest-pop" : ""}`}
         >
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Icon className="size-3.5 text-primary" />}

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { remeasure } from "@/lib/mask";
+import { clicks, look, shows, type CatState, type Part } from "./parts";
 
 /**
  * Something the tag turns into for a while: a speech bubble (`text`), an item popup or the chat
@@ -8,6 +9,8 @@ import { remeasure } from "@/lib/mask";
  */
 export type TagEvent = {
   k: string | number;
+  /** whose flags it goes by (see `parts.ts`), else "popup" */
+  part?: Part;
   text?: string;
   node?: ReactNode;
   ms?: number;
@@ -15,9 +18,6 @@ export type TagEvent = {
   onClick?: () => void;
   title?: string;
 };
-
-/** How a hovered cat looks while clicks go through it. */
-export const GHOST = "opacity-40";
 
 const LINES = 2; // a bubble shows this many lines, longer ones scroll
 const LINE = 14; // px
@@ -37,16 +37,14 @@ const TAIL = 2000; // ms on the last lines
  * along with its edges, and stays narrow enough that they keep inside `room` (px from the tag's
  * middle to the window's nearer edge: growing the window left would make the cats jump).
  *
- * `look`: "show" the tag, "dim" it (on hover only, hovered), "collapse" it to the dots pill, one
- * dot per ready chest (left = chest, right = emote chest).
+ * Not shown (see `parts.ts`) it collapses to the dots pill, one dot per ready chest (left = chest,
+ * right = emote chest); shown only for the hover it is dimmed.
  */
 export function Tag({
-  rest, look, ghost, dots, event, onClick, title, max, hit, held, sides, room,
+  rest, cat, dots, event, onClick, title, max, hit, held: pointed, sides, room,
 }: {
   rest: ReactNode;
-  look: "show" | "dim" | "collapse";
-  /** clicks go through it right now: see-through, so what is below shows */
-  ghost: boolean;
+  cat: CatState;
   dots: [boolean, boolean];
   event: TagEvent | null;
   onClick: () => void;
@@ -80,7 +78,8 @@ export function Tag({
   }, []);
   const widest = Math.max(120, Math.min(max, 2 * (room - 8 - widths.side)));
 
-  const collapsed = !event && look === "collapse";
+  const held = pointed && !cat.ghost; // clicks and the wheel go through a ghost's
+  const collapsed = !event && !shows("tag", cat);
   const k = event ? `e${event.k}` : collapsed ? "dots" : "rest";
   const scroller = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(0); // px a bubble's text is taller than its lines
@@ -181,6 +180,9 @@ export function Tag({
   const h = size?.h ?? 24;
   const shift = Math.max(0, ((size?.w ?? 0) - widths.slot) / 2);
   const click = event ? event.onClick : onClick;
+  const part = event ? (event.part ?? "popup") : "tag";
+  // collapsed it still shows, as dots
+  const opacity = collapsed ? "" : look(part, cat) || (!event && !cat.pinned ? "opacity-60" : "");
   const layer = "absolute left-1/2 top-0 w-max -translate-x-1/2";
   return (
     <div className="relative">
@@ -195,6 +197,7 @@ export function Tag({
       <div data-float className="absolute left-1/2 top-0 z-10 -translate-x-1/2">
         <div
           data-solid
+          {...clicks(part)}
           data-extent
           data-hit={hit}
           role={click ? "button" : undefined}
@@ -206,7 +209,7 @@ export function Tag({
             click();
           }}
           onTransitionEnd={(e) => e.target === e.currentTarget && remeasure()}
-          className={`${anim ? "tag" : ""} pill pointer-events-auto relative overflow-hidden ${ghost ? GHOST : look === "dim" && !event ? "opacity-60" : ""}`}
+          className={`${anim ? "tag" : ""} pill pointer-events-auto relative overflow-hidden ${opacity}`}
           style={{ width: size?.w ?? 0, height: h, marginTop: Math.max(0, (24 - h) / 2), borderRadius: Math.min(12, h / 2) }}
         >
           {leaving && (
