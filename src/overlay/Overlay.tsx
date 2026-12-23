@@ -27,7 +27,7 @@ const SIDE = 30; // each side margin: room for the score row with its chests and
 const TOP = 0; // nothing reserved above the box: the emote bar overlaps its empty hat area
 const ART_END = 14; // units: the cat art ends this far above the figure box; the score row tucks up into it
 const WHEEL_W = 8 * 24 + 7 * 2 + 4; // widest emote bar: 8 emotes
-const BOTTOM = 52; // score row + notice
+const BOTTOM = 52; // score row, also grown into an event
 
 export const layout = (scale: number, bongos = false) => {
   const u = UNIT * scale;
@@ -198,7 +198,8 @@ export default function Overlay() {
   const [prefs, update] = usePrefs();
   const { catalog } = useItems();
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, setFlash] = useState<{ k: number; text: string } | null>(null); // see `tell`
+  const [hinted, setHinted] = useState(false); // the Alt hint was up long enough to read
   // What the mouse is over ("me", a steam id, `tag:` + either) and whether Alt is held, or null.
   // Comes from Rust, which also turns click-through off over what is solid (see `set_hit_rects`).
   const [over, setOver] = useState<[string, boolean] | null>(null);
@@ -210,8 +211,6 @@ export default function Overlay() {
   // only covers the cats (a full-screen transparent window costs ~150 MB of graphics memory).
   const [screen, setScreen] = useState<Rect & { top: number } | null>(null);
   const [win, setWin] = useState<Rect | null>(null);
-  // Window rect when a native window drag started (moving the whole window, see below).
-  const [nativeFrom, setNativeFrom] = useState<Rect | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null);
   // what each cat box really shows, by id (see `occupied`)
   const [occ, setOcc] = useState<Record<string, Rect>>({});
@@ -238,6 +237,8 @@ export default function Overlay() {
   const [typing, setTyping] = useState(false);
   const [speech, setSpeech] = useState<{ k: number; text: string } | null>(null);
   const seq = useRef(0);
+  /** Says something in the score tag for a while. */
+  const tell = (text: string) => setFlash({ k: ++seq.current, text });
 
   const owned = (id?: number) => {
     const it = id === undefined ? undefined : catalog?.get(id);
@@ -295,9 +296,7 @@ export default function Overlay() {
   ];
   const at = (id: string, [x, y]: Pos): Pos => (drag?.id === id ? [x + drag.dx, y + drag.dy] : [x, y]);
   const myBase = clamp(prefs.myPos ?? [S.w - L.w - 40, S.h - L.h - 80], L.w, L.h);
-  // during a native drag our cat rides along with the window
-  const shift: Pos = nativeFrom && win ? [win.x - nativeFrom.x, win.y - nativeFrom.y] : [0, 0];
-  const me = at("me", [myBase[0] + shift[0], myBase[1] + shift[1]]);
+  const me = at("me", myBase);
   const others = lobby
     ? ordered(lobby.members, prefs.catOrder).filter((m) => m.id !== lobby.me && !prefs.hiddenPlayers.includes(m.id)).slice(0, prefs.maxCats)
     : [];
@@ -331,10 +330,8 @@ export default function Overlay() {
   swap.current = swapWith;
 
   // The window covers just the cats. Moving its left/top edge makes the cats jump for a frame
-  // or two (the window moves before WebKit repaints), so drags avoid that: our cat alone drags
-  // the whole window natively; with other cats the window first stretches over the screen once
-  // and the drag happens inside it, so a row or column can re-flow live (a native drag keeps the
-  // window's size and would cut off cats that move to the other side).
+  // or two (the window moves before WebKit repaints), so for a drag the window stretches
+  // over the screen once and the drag happens inside it, where a row or column can re-flow live. Not a native window drag: near a screen edge macOS tiles the window when Option is held.
   // A tag grown into an event may reach below the cats (`reach`, screen y): the window covers it too.
   const cats = placed.reduce((r, o) => union(r, { x: o.at[0], y: o.at[1], w: o.r.w, h: o.r.h }), { x: me[0], y: me[1], w: L.w, h: L.h });
   const tight = grow(union(cats, { ...cats, h: Math.max(cats.h, reach - cats.y) }), PAD_X, PAD);
@@ -348,47 +345,27 @@ export default function Overlay() {
   const want = fit(full ? { x: 0, y: 0, w: S.w, h: S.h } : tight);
   const wantKey = [want.x, want.y, want.w, want.h].map(Math.round).join();
   useEffect(() => {
-    if (!screen || nativeFrom) return;
+    if (!screen) return;
     const w = getCurrentWindow();
     void w
       .setPosition(new LogicalPosition(screen.x + want.x, screen.y + want.y))
       .then(() => w.setSize(new LogicalSize(want.w, want.h)))
       .catch(() => {});
-  }, [wantKey, screen, nativeFrom]);
+  }, [wantKey, screen]);
   const [ox, oy] = win ? [win.x, win.y] : [want.x, want.y];
 
-  const wholeWindow = placed.length === 0 && !full;
-  const startWindowDrag = (e: React.PointerEvent) => {
-    if (e.button !== 0 || !win) return;
-    setNativeFrom(win);
-    getCurrentWindow().startDragging().catch(() => setNativeFrom(null));
-  };
   // Clicking the score shows or hides it (hidden: only on hover).
   const toggleBar = () => update({ hideCounter: !prefs.hideCounter });
-  // Rust reports the release (the page never sees it during a native drag, nor the click): save
-  // where we are, snapped to the screen edges unless Shift is held. The other cats follow ours, so
-  // no cat lines. Not moved: a click, which does nothing.
-  const endNative = useRef((_shift: boolean) => {});
-  endNative.current = (shiftKey) => {
-    if (!nativeFrom) return;
-    if (shift[0] || shift[1]) update({ myPos: clamp(shiftKey ? me : snap(me, L.w, L.h, myFig, [], S), L.w, L.h) });
-    setNativeFrom(null);
-  };
   useEffect(() => {
     const down = (e: PointerEvent) => e.button === 0 && setPressed(true);
     const up = () => setPressed(false);
     addEventListener("pointerdown", down, true);
     addEventListener("pointerup", up, true);
     addEventListener("pointercancel", up, true);
-    const un = listen<boolean>("mouse-up", (e) => {
-      endNative.current(e.payload);
-      setTimeout(up, 100); // the page's own pointerup, if any, comes first
-    });
     return () => {
       removeEventListener("pointerdown", down, true);
       removeEventListener("pointerup", up, true);
       removeEventListener("pointercancel", up, true);
-      void un.then((f) => f());
     };
   }, []);
 
@@ -409,6 +386,7 @@ export default function Overlay() {
     let last: { dx: number; dy: number } | null = null;
     dragged.current = false;
     const move = (ev: PointerEvent) => {
+      if (!(ev.buttons & 1)) return up(); // let go where we didn't see it
       const [dx, dy] = [ev.screenX - sx, ev.screenY - sy];
       if (!last && Math.hypot(dx, dy) < 4) return;
       if (!last && free) update({ catPos: pinned });
@@ -438,7 +416,7 @@ export default function Overlay() {
    * meanwhile, like in a drag, and keeps the mouse when a shrinking cat leaves the cursor.
    */
   const onWheel = (e: React.WheelEvent) => {
-    if (!(alt || resizing) || pressed || drag || aim || nativeFrom) return;
+    if (!(alt || resizing) || pressed || drag || aim) return;
     // a long bubble scrolls instead
     if (!resizing && (e.target as Element).closest("[data-hit^='tag:']")?.querySelector(".tag-fade")) return;
     const r = resize.current;
@@ -497,7 +475,7 @@ export default function Overlay() {
     const low = Math.ceil(oy + Math.max(0, ...[...document.querySelectorAll("[data-extent]")].map((el) => el.getBoundingClientRect().bottom)));
     if (low !== reach) setReach(low);
     // letting go of Alt meanwhile must not end it
-    const hold = pressed || !!drag || !!aim || !!nativeFrom || resizing;
+    const hold = pressed || !!drag || !!aim || resizing;
     const json = JSON.stringify([rects, solid, hold]);
     if (json === lastHit.current) return;
     lastHit.current = json;
@@ -627,8 +605,7 @@ export default function Overlay() {
       listen<string>("notice", (e) => setError(e.payload)),
       listen<[string, boolean] | null>("hover", (e) => setOver(e.payload)),
       listen<string>("lobby-error", (e) => {
-        setFlash(e.payload);
-        setTimeout(() => setFlash(null), 4000);
+        tell(e.payload);
       }),
     ];
     return () => unlisten.forEach((p) => p.then((f) => f()));
@@ -661,8 +638,7 @@ export default function Overlay() {
     }
     void lobbySend(CH.emote, to ? formatThrow(item.id, to) : String(item.id));
     invoke("use_emote", { def: item.id }).catch((e) => {
-      setFlash(String(e));
-      setTimeout(() => setFlash(null), 3000);
+      tell(String(e));
     });
   };
 
@@ -709,8 +685,7 @@ export default function Overlay() {
       setAim(null);
       if (state === "dragging") throwAt.current(item, at(ev));
       else if (state === "pressed") {
-        setFlash("Drag the snowball to throw it");
-        setTimeout(() => setFlash(null), 3000);
+        tell("Drag the snowball to throw it");
       }
     };
     const off = new AbortController();
@@ -730,9 +705,17 @@ export default function Overlay() {
   const rowTop = TOP + L.boxH - ART_END * L.u + 2;
   // Hovered while clicks go through it: see-through, but its tag, emote bar and buttons still show.
   const ghost = (id: string) =>
-    !prefs.alwaysSolid && !alt && !drag && !aim && !nativeFrom && !resizing && (hover === id || hover === `tag:${id}`);
+    !prefs.alwaysSolid && !alt && !drag && !aim && !resizing && (hover === id || hover === `tag:${id}`);
   const ghostMe = ghost("me");
-  const notice = resizing ? `${Math.round(prefs.catScale * 100)}%` : flash ?? error ?? (ghostMe && !prefs.altUsed ? `Hold ${ALT} to grab the cats` : null);
+  // what the app itself has to say, over (`now`) or after what happens in the game
+  const now: TagEvent | null = resizing
+    ? { k: "size", text: `${Math.round(prefs.catScale * 100)}%` }
+    : flash && { k: flash.k, text: flash.text, ms: 3000, onDone: () => setFlash((f) => (f?.k === flash.k ? null : f)) };
+  const later: TagEvent | null = error
+    ? { k: `notice ${error}`, text: error }
+    : ghostMe && !prefs.altUsed && !hinted
+      ? { k: "hint", text: `Hold ${ALT} to grab`, ms: 3000, onDone: () => setHinted(true) }
+      : null;
   useEffect(() => {
     if (alt && !prefs.altUsed && !prefs.alwaysSolid) update({ altUsed: true });
   }, [alt]);
@@ -740,7 +723,8 @@ export default function Overlay() {
   const hovered = hover === "me" || hover === "tag:me" || drag?.id === "me";
   const wheel = (hovered && !drag) || !!aim; // stays while dragging out of it
   const showOnHover = hovered ? "" : "opacity-0";
-  // What the score tag turns into for a while: typing, else a new item, else what we said.
+  // What the score tag turns into for a while: typing, else what the app has to say
+  // (`now`), else a new item, else what we said, else `later`.
   const event: TagEvent | null = typing
     ? {
         k: "typing",
@@ -759,7 +743,7 @@ export default function Overlay() {
           />
         ),
       }
-    : head && won !== undefined
+    : now ?? (head && won !== undefined
       ? {
           k: head.k,
           ms: 4000,
@@ -799,7 +783,7 @@ export default function Overlay() {
             ms: 5000,
             onDone: () => setSpeech((s) => (s?.k === speech.k ? null : s)),
           }
-        : null;
+        : later);
   // what hangs off the score tag: the chests toward more screen room, the hover buttons the other way
   const chests = (
     <>
@@ -809,6 +793,7 @@ export default function Overlay() {
         gift={gift.cosmetic}
         tokens={catalog ? (catalog.get(CHEST_TOKEN)?.qty ?? 0) : null}
         onWon={onWon}
+        onError={tell}
         compact={prefs.hideCounter && !hovered}
       />
       <Chest
@@ -817,6 +802,7 @@ export default function Overlay() {
         gift={gift.emote}
         tokens={catalog ? (catalog.get(EMOTE_CHEST_TOKEN)?.qty ?? 0) : null}
         onWon={onWon}
+        onError={tell}
         compact={prefs.hideCounter && !hovered}
       />
     </>
@@ -925,7 +911,7 @@ export default function Overlay() {
           <div
             className={`pointer-events-auto absolute transition-opacity ${ghostMe ? GHOST : ""}`}
             style={{ left: boxLeft, top: TOP, width: L.boxW, height: L.boxH }}
-            onPointerDown={prefs.lockPosition ? undefined : wholeWindow ? startWindowDrag : startDrag("me", myBase, L.w, L.h, myFig)}
+            onPointerDown={prefs.lockPosition ? undefined : startDrag("me", myBase, L.w, L.h, myFig)}
             onContextMenu={(e) => {
               e.preventDefault();
               openMenu();
@@ -968,7 +954,7 @@ export default function Overlay() {
               dots={[chestReady.cosmetic, chestReady.emote]}
               event={event}
               onClick={toggleBar}
-              ghost={ghostMe && !typing}
+              ghost={ghostMe && !typing && event !== now && event !== later}
               title={barTitle}
               max={L.w - 8}
               hit="tag:me"
@@ -977,14 +963,6 @@ export default function Overlay() {
               sides={chestsRight ? [buttons, chests] : [chests, buttons]}
             />
           </div>
-          {notice && (
-            <p
-              className="pill max-w-full text-balance rounded-lg px-2 text-center text-[10px] leading-4 text-muted-foreground"
-              style={{ maxWidth: L.w - 8 }}
-            >
-              {notice}
-            </p>
-          )}
         </div>
       </div>
 

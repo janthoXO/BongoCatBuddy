@@ -67,7 +67,7 @@ export function RemoteCat({
   const [hearts, setHearts] = useState<{ k: number; x: number }[]>([]);
   const [hidden, setHidden] = useState({ cosmetic: false, emote: false });
   const [fx, setFx] = useState<Kind | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<{ k: number; text: string } | null>(null);
   const [afk, setAfk] = useState(false);
   const idle = useRef(0);
   const wasLeft = useRef(false);
@@ -168,8 +168,7 @@ export function RemoteCat({
       setTimeout(() => setFx(null), 1200);
       burst();
     } catch (er) {
-      setErr(String(er));
-      setTimeout(() => setErr(null), 3000);
+      setErr({ k: ++seq.current, text: String(er) });
     }
   };
 
@@ -178,8 +177,9 @@ export function RemoteCat({
     ["emote", member.emote_chest_ready],
   ];
 
-  const event: TagEvent | null =
-    head && won !== undefined
+  const event: TagEvent | null = err
+    ? { k: err.k, text: err.text, ms: 3000, onDone: () => setErr((e) => (e?.k === err.k ? null : e)) }
+    : head && won !== undefined
       ? {
           k: head.k,
           ms: 4000,
@@ -302,20 +302,12 @@ export function RemoteCat({
             title={`Click to ${pinned ? "show only on hover" : "always show"}`}
             max={L.w - 8}
             hit={`tag:${member.id}`}
-            ghost={ghost}
+            ghost={ghost && !err}
             held={tagHeld && !ghost}
             room={room}
             sides={chestsRight ? [null, chestPills] : [chestPills, null]}
           />
         </div>
-        {err && (
-          <p
-            className="pill truncate px-2 text-center text-[10px] leading-4 text-destructive"
-            style={{ maxWidth: L.w - 8 }}
-          >
-            {err}
-          </p>
-        )}
       </div>
     </div>
   );

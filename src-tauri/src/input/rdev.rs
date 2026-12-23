@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use ::rdev::{Button, EventType, Key, ListenError, listen};
+use ::rdev::{EventType, Key, ListenError, listen};
 
 use super::InputSink;
 
@@ -27,9 +27,6 @@ pub fn run(sink: InputSink) -> Result<(), ListenError> {
         }
         EventType::ButtonPress(_) => sink.clicks(1),
         EventType::MouseMove { x, y } => sink.cursor(x, y),
-        EventType::ButtonRelease(Button::Left) => {
-            sink.left_up(held.contains(&Key::ShiftLeft) || held.contains(&Key::ShiftRight));
-        }
         _ => {}
     })
 }

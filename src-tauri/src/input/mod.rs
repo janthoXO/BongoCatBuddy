@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 use crate::Shared;
 use crate::overlay::{set_alt, update_hit};
@@ -45,16 +45,7 @@ impl InputSink {
     /// Alt / Option pressed or released: held, the cats are solid (see `overlay`)
     fn alt(&self, down: bool) {
         set_alt(&self.app, &self.shared.overlay, down);
-    }
-
-    /// Left button released. Ends a native window drag, which the page itself never sees;
-    /// `shift` held = no snapping.
-    fn left_up(&self, shift: bool) {
-        if self.shared.overlay.hovering() {
-            let _ = self.app.emit_to("main", "mouse-up", shift);
-        }
-    }
-}
+    }}
 
 /// Starts the input source for this system on its own thread.
 pub fn spawn(app: AppHandle, shared: Arc<Shared>, taps: Arc<AtomicU32>) {

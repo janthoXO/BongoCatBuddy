@@ -20,10 +20,9 @@ const KEY_DOWN: u32 = 10;
 /// left, right, other: (CGMouseButton, its mouse-down CGEventType)
 const BUTTONS: [(u32, u32); 3] = [(0, 1), (1, 3), (2, 25)];
 const CAPS: u64 = 1 << 16;
-const SHIFT: u64 = 1 << 17;
 const ALT: u64 = 1 << 19;
 /// shift, control, option, command
-const MODIFIERS: u64 = SHIFT | 1 << 18 | ALT | 1 << 20;
+const MODIFIERS: u64 = 1 << 17 | 1 << 18 | ALT | 1 << 20;
 
 #[repr(C)]
 struct CGPoint {
@@ -146,16 +145,12 @@ pub fn run(sink: &InputSink) -> ! {
         let pressed = spread.update(now, count.wrapping_sub(keys)) + modifiers_pressed(old_flags, flags);
         keys = count;
 
-        let was_down = buttons[0].down;
         let mut clicked = 0;
         for (i, (button, event)) in BUTTONS.into_iter().enumerate() {
             let count = counter(event);
             let down = unsafe { CGEventSourceButtonState(SESSION, button) };
             clicked += buttons[i].update(down, count.wrapping_sub(clicks[i]));
             clicks[i] = count;
-        }
-        if was_down && !buttons[0].down {
-            sink.left_up(flags & SHIFT != 0);
         }
 
         sink.keys(pressed);

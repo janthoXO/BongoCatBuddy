@@ -13,14 +13,6 @@ pub struct Overlay {
     hit: Mutex<Hit>,
 }
 
-impl Overlay {
-    /// The cursor is over one of the hover boxes, or something is being dragged.
-    pub fn hovering(&self) -> bool {
-        let hit = self.hit.lock().unwrap();
-        hit.hovered.is_some() || hit.hold
-    }
-}
-
 /// Which parts of the full-screen overlay take the mouse; everywhere else clicks go through.
 #[derive(Default)]
 struct Hit {

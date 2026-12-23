@@ -85,7 +85,7 @@ Release builds exist for macOS on Apple Silicon and Windows x64. Intel Macs and 
 
 No. It works right after install. Without the permission, Buddy can only read how many keys were pressed, never which ones. macOS updates that count only every half second, so the cat reacts to keys up to about a second late. Clicks and modifier keys (Shift, Option and so on) react right away. All taps still count, and a held key counts once.
 
-If you want the cat to react to keys instantly, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart Buddy. With the permission, Buddy uses key events only to count presses, ignore auto-repeat and see whether Option (cats turn solid) or Shift (no snapping while dragging) is held. It does not store or send which keys you pressed.
+If you want the cat to react to keys instantly, allow it in System Settings, Privacy & Security, Input Monitoring (add it with + if it's not listed), then restart Buddy. With the permission, Buddy uses key events only to count presses, ignore auto-repeat and see whether Option (cats turn solid) is held. It does not store or send which keys you pressed.
 
 ### How much memory does it use?
 
