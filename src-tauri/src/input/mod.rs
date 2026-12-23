@@ -1,6 +1,8 @@
 //! Global input. A source turns what the OS tells it into `InputSink` calls; the app's own rules
-//! live in the sink, so every source behaves the same.
+//! live in the sink, so every source behaves the same. One adapter per kind of source; `run` picks.
 
+#[cfg(not(target_os = "macos"))]
+mod cursor;
 #[cfg(target_os = "macos")]
 mod poll;
 mod rdev;
@@ -11,7 +13,8 @@ use std::thread;
 
 use tauri::{AppHandle, Emitter};
 
-use crate::{Shared, update_hit};
+use crate::Shared;
+use crate::overlay::update_hit;
 
 /// Where every input source reports to.
 #[derive(Clone)]
@@ -29,20 +32,20 @@ impl InputSink {
 
     /// `n` mouse buttons pressed.
     fn clicks(&self, n: u32) {
-        if !self.shared.ignore_mouse.load(Ordering::Relaxed) {
+        if !self.shared.overlay.ignore_mouse.load(Ordering::Relaxed) {
             self.taps.fetch_add(n, Ordering::Relaxed);
         }
     }
 
     /// The cursor moved, in global logical px.
     fn cursor(&self, x: f64, y: f64) {
-        update_hit(&self.app, &self.shared.hit, Some((x, y)));
+        update_hit(&self.app, &self.shared.overlay, Some((x, y)));
     }
 
     /// Left button released. Ends a native window drag, which the page itself never sees;
     /// `alt` held = no snapping.
     fn left_up(&self, alt: bool) {
-        if self.shared.hit.lock().unwrap().hovered.is_some() {
+        if self.shared.overlay.hovering() {
             let _ = self.app.emit_to("main", "mouse-up", alt);
         }
     }
@@ -66,16 +69,7 @@ fn run(sink: InputSink) {
 
 #[cfg(not(target_os = "macos"))]
 fn run(sink: InputSink) {
-    use tauri::Manager;
-
     let Err(e) = rdev::run(sink.clone()) else { return };
     crate::notify(&sink.app, &sink.shared, Some(format!("Can't read keys ({e:?}).")));
-    // no global mouse events either: poll the cursor, slower, so the cats stay clickable
-    loop {
-        thread::sleep(std::time::Duration::from_millis(100));
-        let sf = sink.app.get_webview_window("main").and_then(|w| w.scale_factor().ok());
-        if let (Ok(p), Some(sf)) = (sink.app.cursor_position(), sf) {
-            sink.cursor(p.x / sf, p.y / sf);
-        }
-    }
+    cursor::run(&sink);
 }
