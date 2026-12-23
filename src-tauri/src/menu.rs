@@ -10,8 +10,10 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::economy::{self, Kind};
+use crate::inventory::Def;
 use crate::prefs::{self, Layout, Prefs};
-use crate::{Sh, Shared, window};
+use crate::{Sh, Shared, tray_only, window};
 
 const PANEL: (f64, f64) = (380.0, 600.0);
 /// When the panel last hid on blur. A tray click blurs it first, so that click must not reopen it.
@@ -23,6 +25,8 @@ pub struct SettingsMenu {
     stale: AtomicBool,
     /// What the tray's menu was built from.
     shown: Mutex<Vec<Entry>>,
+    /// The item the panel should show, until it took it.
+    focus: Mutex<Option<Def>>,
 }
 
 impl SettingsMenu {
@@ -34,7 +38,8 @@ impl SettingsMenu {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Entry {
-    Item(String, String),
+    /// id, label, can be clicked
+    Item(String, String, bool),
     Check(String, String, bool),
     Sub(String, Vec<Entry>),
     Line,
@@ -50,9 +55,9 @@ fn parse_set(id: &str) -> Option<(&str, Value)> {
     Some((key, serde_json::from_str(value).ok()?))
 }
 
-/// `screens`: monitor names, the primary one first.
-fn entries(p: &Prefs, screens: &[String], autostart: bool) -> Vec<Entry> {
-    let item = |id: &str, label: &str| Entry::Item(id.into(), label.into());
+/// `screens`: monitor names, the primary one first. `chests`: can be opened, by `Kind`.
+fn entries(p: &Prefs, screens: &[String], autostart: bool, chests: [bool; 2]) -> Vec<Entry> {
+    let item = |id: &str, label: &str| Entry::Item(id.into(), label.into(), true);
     // clicking sets the pref to the other value; `on` is what the label says, some prefs are the opposite
     let check = |label: &str, key: &str, value: bool, on: bool| Entry::Check(set_id(key, &json!(!value)), label.into(), on);
     let toggle = |label: &str, key: &str, value: bool| check(label, key, value, value);
@@ -62,7 +67,13 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool) -> Vec<Entry> {
     };
     let sub = |label: &str, items| Entry::Sub(label.into(), items);
 
-    let mut out = vec![item("menu", "Open menu"), Entry::Line];
+    let mut out = vec![item("menu", "Open menu")];
+    if p.tray_only {
+        // else they are on the cat
+        out.push(Entry::Item("chest".into(), "Open chest".into(), chests[0]));
+        out.push(Entry::Item("emote-chest".into(), "Open emote chest".into(), chests[1]));
+    }
+    out.extend([Entry::Line, toggle("Tray only", "trayOnly", p.tray_only)]);
     let sizes = [50, 75, 100, 125, 150, 200, 300, 400].map(|s| (format!("{s}%"), json!(f64::from(s) / 100.0)));
     out.push(sub("Size", choice("catScale", json!(p.cat_scale), sizes.into())));
     if screens.len() > 1 {
@@ -100,7 +111,7 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool) -> Vec<Entry> {
 fn build(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Menu<Wry>> {
     fn native(app: &AppHandle, e: &Entry) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
         Ok(match e {
-            Entry::Item(id, label) => Box::new(MenuItem::with_id(app, id, label, true, None::<&str>)?),
+            Entry::Item(id, label, on) => Box::new(MenuItem::with_id(app, id, label, *on, None::<&str>)?),
             Entry::Check(id, label, on) => Box::new(CheckMenuItem::with_id(app, id, label, true, *on, None::<&str>)?),
             Entry::Line => Box::new(PredefinedMenuItem::separator(app)?),
             Entry::Sub(label, items) => {
@@ -124,7 +135,8 @@ fn current(app: &AppHandle, sh: &Shared) -> Vec<Entry> {
     let mut screens: Vec<String> =
         app.available_monitors().unwrap_or_default().iter().filter_map(|m| m.name().cloned()).collect();
     screens.sort_by_key(|n| Some(n) != primary.as_ref());
-    entries(&sh.prefs.get().unwrap_or_default(), &screens, app.autolaunch().is_enabled().unwrap_or(false))
+    let autostart = app.autolaunch().is_enabled().unwrap_or(false);
+    entries(&sh.prefs.get().unwrap_or_default(), &screens, autostart, sh.economy.openable())
 }
 
 /// The menu's share of the main loop: a new tray menu when what it shows changed.
@@ -152,6 +164,8 @@ fn clicked(app: &AppHandle, id: &str) {
             let _ = show_menu(app, false);
         }
         "quit" => app.exit(0),
+        "chest" => economy::open_and_show(app, Kind::Cosmetic),
+        "emote-chest" => economy::open_and_show(app, Kind::Emote),
         "logs" => {
             let _ = crate::open_logs(app);
         }
@@ -176,8 +190,7 @@ fn clicked(app: &AppHandle, id: &str) {
 pub fn tray(app: &AppHandle, sh: &Shared) -> tauri::Result<()> {
     let now = current(app, sh);
     TrayIconBuilder::with_id("tray")
-        // white cat lines on transparent; macOS recolors it to fit the menu bar
-        .icon(tauri::include_image!("icons/tray.png"))
+        .icon(tray_only::icon(None, false))
         .icon_as_template(true)
         .menu(&build(app, &now)?)
         // left click: the panel; right click: this menu
@@ -196,9 +209,28 @@ pub fn tray(app: &AppHandle, sh: &Shared) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Opens the panel, on `item` if given.
 #[tauri::command]
-pub fn open_menu(app: AppHandle) -> Result<(), String> {
+pub fn open_menu(app: AppHandle, state: Sh, item: Option<Def>) -> Result<(), String> {
+    if item.is_some() {
+        // the panel may not exist yet: it asks for this when it loads, and on the event
+        *state.menu.focus.lock().unwrap() = item;
+        let _ = app.emit("focus-item", ());
+    }
     show_menu(&app, false).map_err(|e| e.to_string())
+}
+
+/// Same, from any thread.
+pub fn show_item(app: &AppHandle, item: Def) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = open_menu(a.clone(), a.state(), Some(item));
+    });
+}
+
+#[tauri::command]
+pub fn take_focus(state: Sh) -> Option<Def> {
+    state.menu.focus.lock().unwrap().take()
 }
 
 /// Right click on a cat: the tray's menu, at the cursor.
@@ -279,13 +311,22 @@ mod tests {
     #[test]
     fn marks_follow_prefs() {
         let p = Prefs { cat_scale: 1.25, max_cats: 7, mute_chats: true, ..Default::default() };
-        let e = entries(&p, &["A".into(), "B".into()], false);
+        let e = entries(&p, &["A".into(), "B".into()], false, [true, false]);
         assert_eq!(checked(&e, "Size"), [r#"Check("set:catScale:1.25", "125%", true)"#]);
         assert!(checked(&e, "Max cats").is_empty()); // between the steps
         assert_eq!(checked(&e, "Screen"), [r#"Check("set:monitor:\"A\"", "A", true)"#]);
         assert_eq!(checked(&e, "Layout").len(), 1);
         assert!(e.contains(&Entry::Check("set:muteChats:false".into(), "Chat bubbles".into(), false)));
-        assert!(!entries(&p, &["A".into()], false).iter().any(|e| matches!(e, Entry::Sub(l, _) if l == "Screen")));
+        assert!(!entries(&p, &["A".into()], false, [true, false]).iter().any(|e| matches!(e, Entry::Sub(l, _) if l == "Screen")));
+    }
+
+    #[test]
+    fn chests_only_in_tray_mode() {
+        let chests = |tray_only| -> Vec<bool> {
+            let e = entries(&Prefs { tray_only, ..Default::default() }, &[], false, [true, false]);
+            e.iter().filter_map(|e| matches!(e, Entry::Item(id, ..) if id.ends_with("chest")).then(|| matches!(e, Entry::Item(_, _, true)))).collect()
+        };
+        assert_eq!((chests(true), chests(false)), (vec![true, false], vec![]));
     }
 
     #[test]

@@ -30,6 +30,7 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `economy.rs` - score, inventory state, chests, crafting, emotes, background drop timers (`Ticker::tick`).
 - `prefs.rs` - all settings and local item state, saved in `<app data>/prefs.json` (dev builds: `prefs.dev.json`). See Prefs.
 - `player.rs` - what our player does without any window: lobby member data, rejoin last lobby, random outfit, outfit shared with the game. Runs in the main loop when something changed (`Player::touch`).
+- `tray_only.rs` - tray-only mode: hides the overlay, tray icon taps along (`icon`, `Ticker::tick`).
 - `overlay.rs` - overlay window setup, click-through and hover hit testing (`update_hit`, `set_hit_rects`).
 - `menu.rs` - tray icon, native settings menu (`entries`, `clicked`) and menu panel (`show_menu`, `open_menu`, `PANEL_HID`).
 - `window.rs` - what overlay and menu panel share: `over_fullscreen` (macOS only, no-op elsewhere).
@@ -93,6 +94,15 @@ All settings are in the native menu on a right click on the tray icon; a right c
 - The main loop rebuilds the tray's menu when that data changed (`SettingsMenu::touch`, on every pref change and when the mouse enters the icon: screens and autostart change without telling us).
 - No sliders in native menus: Size and Max cats have steps. A value between them (Alt + scroll) stays, with none checked.
 - New setting: one line in `entries`.
+
+## Tray only
+
+`trayOnly` pref, a check item in the settings menu. The overlay window is really hidden (`hide`; back with `show_quietly`, since `show` takes the keyboard on macOS) and draws nothing. Nothing else depends on it, see Prefs. `main` starts hidden (`tauri.conf.json`), the first tick shows it unless the mode is on.
+
+- Icon: `tray.png` with one paw moved down for 100 ms per tap, left and right in turn, plus a dot when a chest can be opened (token and 1000 taps). Paw and dot positions are constants for that file: new art = new numbers. Set only when it changes.
+- Taps: title next to the icon on macOS, tooltip on Windows. A notice ("Starting Steam…") takes the tooltip.
+- Menu gets Open chest / Open emote chest; the panel then opens on the won item (`show_item`).
+- Windows squeezes icons into a square, so there the icon is centered in one (untested).
 
 ## Menu panel
 

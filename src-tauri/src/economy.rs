@@ -9,7 +9,7 @@ use steamworks::Client;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::inventory::{self, Def, ItemDef, Stack};
-use crate::{Sh, Shared, lobby, player, prefs};
+use crate::{Sh, Shared, lobby, menu, player, prefs};
 
 /// Same cap the game uses before an i32 stat would overflow.
 const MAX_STAT: i32 = 2_147_483_646;
@@ -96,12 +96,37 @@ impl Economy {
         [Kind::Cosmetic, Kind::Emote].map(|k| !opening[k as usize] && inventory::count(stacks, k.token()) > 0)
     }
 
+    /// Ready chests we have the taps for, by `Kind`.
+    pub fn openable(&self) -> [bool; 2] {
+        if self.taps().is_none_or(|t| t < CHEST_PRICE) {
+            return [false; 2];
+        }
+        self.stacks.lock().unwrap().as_ref().map_or([false; 2], |s| self.chests_ready(s))
+    }
+
+    /// Taps we can spend.
+    pub fn taps(&self) -> Option<i32> {
+        self.stats.lock().unwrap().as_ref().map(|s| s.score().current)
+    }
+
     /// Our item instances for `defs`, one each; items we don't own are left out.
     pub fn instances(&self, defs: &[Def]) -> Result<Vec<u64>, String> {
         let stacks = self.stacks.lock().unwrap();
         let stacks = stacks.as_ref().ok_or("inventory not loaded yet")?;
         Ok(defs.iter().filter_map(|&d| stacks.iter().find(|s| s.def == d && s.qty > 0)).map(|s| s.instance).collect())
     }
+}
+
+/// Opens a chest from the native menu, then shows what was in it in the panel.
+pub fn open_and_show(app: &AppHandle, kind: Kind) {
+    let app = app.clone();
+    thread::spawn(move || {
+        let sh = app.state::<Arc<Shared>>();
+        // an error is in the log, and the chest still there
+        if let Ok(won) = open(&app, &sh, kind, false) {
+            menu::show_item(&app, won[0].id);
+        }
+    });
 }
 
 #[tauri::command]
@@ -250,7 +275,7 @@ pub async fn gift_chest(app: AppHandle, target: String, kind: Kind) -> Result<()
 }
 
 fn affordable(sh: &Shared) -> bool {
-    sh.economy.stats.lock().unwrap().as_ref().is_some_and(|s| s.score().current >= CHEST_PRICE)
+    sh.economy.taps().is_some_and(|t| t >= CHEST_PRICE)
 }
 
 /// Splits `items` into exchanges of CRAFT_INPUT units, spanning items as needed.

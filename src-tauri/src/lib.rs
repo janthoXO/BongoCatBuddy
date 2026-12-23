@@ -11,6 +11,7 @@ mod opener;
 mod overlay;
 mod player;
 mod prefs;
+mod tray_only;
 mod window;
 
 use std::path::PathBuf;
@@ -193,6 +194,7 @@ pub fn run() {
             fetch_art,
             menu::open_menu,
             menu::open_settings,
+            menu::take_focus,
             economy::open_chest,
             economy::craft,
             economy::use_emote,
@@ -228,6 +230,7 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
     let mut callbacks = None;
     let mut economy = economy::Ticker::new();
     let mut player = player::Ticker::default();
+    let mut tray_only = tray_only::Ticker::default();
 
     loop {
         thread::sleep(TICK);
@@ -236,6 +239,7 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
             let _ = app.emit("tap", n);
             economy.pending = economy.pending.saturating_add(n);
         }
+        tray_only.tick(&app, &sh, n);
         menu::tick(&app, &sh);
         let Some(client) = sh.steam.get() else { continue };
         if callbacks.is_none() {
