@@ -26,7 +26,8 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 
 `src-tauri/src/`
 - `main.rs` - entry, calls `bongo_cat_buddy_lib::run()`.
-- `lib.rs` - Tauri commands, tray, windows, global input (rdev), click-through hit testing, main loop (Steam callbacks, taps to stats, lobby tick).
+- `lib.rs` - Tauri commands, tray, windows, click-through hit testing, main loop (Steam callbacks, taps to stats, lobby tick).
+- `input/` - global input. `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (ignore mouse, hover, drag end). `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
@@ -70,12 +71,16 @@ Minimal, system-like, not gamified. Tokens in `src/index.css`: system font, neut
 ## Overlay and input
 
 - One transparent always-on-top window `main`. Size = bounding box of all cats + 24 px padding (`PAD` in `Overlay.tsx`), 60 px left and right (`PAD_X`: room for a grown tag pushing its chests / buttons out).
-- Click-through by default (`set_ignore_cursor_events`). Rust gets global mouse moves from rdev. Frontend reports with `set_hit_rects`: `[data-hit]` boxes (hover, ours first) and `solid` rects (`hold` = true while dragging). `update_hit` turns click-through off only when cursor is over a solid rect.
+- Click-through by default (`set_ignore_cursor_events`). Rust gets global mouse moves from `input/`. Frontend reports with `set_hit_rects`: `[data-hit]` boxes (hover, ours first) and `solid` rects (`hold` = true while dragging). `update_hit` turns click-through off only when cursor is over a solid rect.
 - Solid = opaque pixels of each cat sprite + buttons/inputs. `src/lib/mask.ts`: sprite drawn to 32x32 canvas, alpha cells merged to rects, LRU cache of 64 masks, fetched on demand. Item CDN has no CORS, so Rust `fetch_art` (ureq, CDN urls only) gives the bytes. Mask not ready or unreadable = whole sprite square.
 - Events to frontend: `hover` (id of hovered rect or null; CSS `:hover` cannot see click-through window), `mouse-up` (left release while hovering; page never sees it during native drag).
-- No rdev (macOS Input Monitoring missing): `spawn_input` polls cursor every 100 ms instead, shows a notice. Checked up front with `CGPreflightListenEventAccess`: a stale grant still shows as on in Settings, but the event tap gets nothing and rdev doesn't fail. macOS caches the answer per process, so a grant needs a restart. The prompt (`CGRequestListenEventAccess`) only shows when macOS has no entry yet, and not reliably, so the notice says to add the app with +.
+- macOS input: `input::run` checks `CGPreflightListenEventAccess` (never prompts; answer cached per process, so a new grant needs a restart; a stale grant reads as not granted). Granted = rdev. Not granted, or rdev fails = `poll::run`: every 16 ms, 50 ms after 3 s without input.
+  - Keys = `CGEventSourceCounterForEventType(keyDown)` deltas. macOS 27.2.1 refreshes counters only every 0.5 s (measured; same for all processes, polling faster does not help), so each batch is spread over the next 0.5 s to keep paws moving (a key shows up to ~1 s late). Held key counts once (measured).
+  - Clicks = `CGEventSourceButtonState` edges, instant, reconciled with the click counters so clicks between two polls still count once.
+  - Modifiers = new bits in `CGEventSourceFlagsState`. Cursor = `CGEventGetLocation`.
+- Windows input: rdev only. If it fails, cursor polled every 100 ms + notice.
 - Drag:
-  - Own cat alone: whole window drags natively (`startDragging`). Position saved on rdev mouse-up.
+  - Own cat alone: whole window drags natively (`startDragging`). Position saved on mouse-up.
   - With other cats (any layout): window stretched to screen during drag, then shrunk. Row/column re-flows live while dragging (native drag keeps window size, would clip cats that move to the other side).
   - Free layout: every cat moves on its own. When a drag starts, all other cats' current positions are saved to `catPos` (never-dragged cats would otherwise follow ours, since they sit in their row spot).
   - Row/column spots (`lineSpots`): other cats line up from ours. A line grows first toward the side of the screen with more room, then from our cat toward the other side. A full line wraps to the next line, also toward more room. Its first cat sits level with ours, then it grows the same way.
@@ -174,7 +179,7 @@ Workflows in `.github/workflows/`:
 - `build.yml` - on PRs: typecheck + build frontend, `cargo test`.
 - `package.yml` - on PRs touching `src-tauri/` (any base, so stacked PRs get checked too), and reusable (`workflow_call`, input `version`). `tauri build` on `macos-latest` (arm64 -> dmg) and `windows-latest` (NSIS setup exe). Uploaded as artifacts.
 - `release.yml` - on push of tag `v*` or push to `main`. Version = tag, else latest release with patch + 1 (`.github/actions/determine-version`). Then package, GitHub Release with generated notes, then update `Casks/bongocatbuddy.rb` (version + sha256) on `main`.
-- macOS signing: self-signed cert `BongoCatBuddy` (secrets `MACOS_CERT_P12` base64 + `MACOS_CERT_PASSWORD`), imported into a temp keychain in `package.yml`. Not notarized. Point: macOS ties Input Monitoring to the signing cert, not the build hash (ad-hoc), so the grant survives updates. Lose or replace the cert = every user grants again once. No secret = ad-hoc.
+- macOS signing: self-signed cert `BongoCatBuddy` (secrets `MACOS_CERT_P12` base64 + `MACOS_CERT_PASSWORD`), imported into a temp keychain in `package.yml`. Not notarized. Point: the grant is optional, but macOS ties Input Monitoring to the signing cert, not the build hash (ad-hoc), so the grant survives updates. Lose or replace the cert = every user grants again once. No secret = ad-hoc.
 
 ## Conventions
 
