@@ -196,6 +196,8 @@ pub fn run() {
             menu::open_menu,
             menu::open_settings,
             menu::take_focus,
+            menu::toggle_autostart,
+            menu::menu_action,
             economy::open_chest,
             economy::craft,
             economy::use_emote,

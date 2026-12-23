@@ -176,9 +176,7 @@ fn clicked(app: &AppHandle, id: &str) {
             let _ = crate::open_logs(app);
         }
         "autostart" => {
-            let auto = app.autolaunch();
-            let r = if auto.is_enabled().unwrap_or(false) { auto.disable() } else { auto.enable() };
-            if let Err(e) = r {
+            if let Err(e) = toggle_autostart(app.clone()) {
                 log::warn!("start with system: {e}");
             }
         }
@@ -191,6 +189,21 @@ fn clicked(app: &AppHandle, id: &str) {
     // The system flips a check mark by itself, also where nothing changed (the chosen size again).
     sh.menu.shown.lock().unwrap().clear();
     sh.menu.touch();
+}
+
+/// Returns whether it is on now.
+#[tauri::command]
+pub fn toggle_autostart(app: AppHandle) -> Result<bool, String> {
+    let auto = app.autolaunch();
+    let on = auto.is_enabled().unwrap_or(false);
+    if on { auto.disable() } else { auto.enable() }.map_err(|e| e.to_string())?;
+    Ok(!on)
+}
+
+/// A menu item by its id, for the chat input's commands.
+#[tauri::command]
+pub fn menu_action(app: AppHandle, id: String) {
+    clicked(&app, &id)
 }
 
 pub fn tray(app: &AppHandle, sh: &Shared) -> tauri::Result<()> {

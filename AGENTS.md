@@ -11,11 +11,12 @@ pnpm install
 pnpm tauri dev                 # run app (starts Steam if closed)
 pnpm tauri build               # bundle (dmg / NSIS)
 pnpm build                     # tsc typecheck + vite build (what CI runs for frontend)
+pnpm test                      # chat command check (node:test, also in CI)
 cd src-tauri && cargo test     # Rust tests; art test skips if game not installed
 cd src-tauri && cargo test lobby::tests::base59_roundtrip   # single test
 ```
 
-There is no lint script and no frontend test suite. Version lives in `package.json` only, and `tauri.conf.json` reads it.
+There is no lint script, and the only frontend test is the chat command check. Version lives in `package.json` only, and `tauri.conf.json` reads it.
 
 ## Architecture in brief
 

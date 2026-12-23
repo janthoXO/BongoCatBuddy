@@ -15,6 +15,7 @@ import { EmoteParticle } from "@/components/EmoteParticle";
 import { CH, formatThrow, lobbySend, MAX_SPEECH, onLobbyMsg, ordered, outfitOf, parseEmote, remoteLayout, swapCats, useLobby, type Member, type Target } from "@/lib/lobby";
 import { Effects, Held, targetAt, type Point, type Shot } from "./Effects";
 import { RemoteCat } from "./RemoteCat";
+import { useChat } from "./ChatInput";
 import { maskOf, onMask, remeasure } from "@/lib/mask";
 
 const UNIT = 1.25; // px per unit at catScale 1
@@ -196,7 +197,7 @@ function ScoreText({ title }: { title: string }) {
 
 export default function Overlay() {
   const [prefs, update] = usePrefs();
-  const { catalog } = useItems();
+  const { catalog, owned: bag } = useItems();
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ k: number; text: string } | null>(null); // see `tell`
   const [hinted, setHinted] = useState(false); // the Alt hint was up long enough to read
@@ -234,7 +235,6 @@ export default function Overlay() {
   const [chest, setChest] = useState({ cosmetic: { busy: false, opened: 0 }, emote: { busy: false, opened: 0 } });
   const [hearts, setHearts] = useState<number[]>([]);
   const [squish, setSquish] = useState(false);
-  const [typing, setTyping] = useState(false);
   const [speech, setSpeech] = useState<{ k: number; text: string } | null>(null);
   // coming back from tray only: what happened meanwhile is old news
   useEffect(() => {
@@ -444,7 +444,9 @@ export default function Overlay() {
     }, 600);
     setResizing(true);
     r.raw = Math.min(CAT_SCALE.max, Math.max(CAT_SCALE.min, r.raw - e.deltaY * 0.001)); // a wheel notch: ~10%
-    const next = Number((Math.round(r.raw / CAT_SCALE.step) * CAT_SCALE.step).toFixed(2));
+    resizeTo(Number((Math.round(r.raw / CAT_SCALE.step) * CAT_SCALE.step).toFixed(2)));
+  };
+  const resizeTo = (next: number) => {
     if (next === prefs.catScale) return;
     const move = ([x, y]: Pos, from: Pos, to: Pos): Pos => [x + from[0] - to[0], y + from[1] - to[1]];
     const myFeet = (l: typeof L0): Pos => [l.w / 2, l.boxH - ART_END * l.u];
@@ -544,7 +546,6 @@ export default function Overlay() {
     return () => void un.then((f) => f());
   }, []);
   const say = (text: string) => {
-    setTyping(false);
     text = text.trim().slice(0, MAX_SPEECH);
     if (!text) return;
     setSpeech({ k: ++seq.current, text });
@@ -642,6 +643,24 @@ export default function Overlay() {
     addEventListener("blur", cancel, { signal: off.signal });
   };
 
+  const chat = useChat(
+    {
+      prefs, update, lobby,
+      items: bag ?? [],
+      // the others' games drop emotes that aren't in the bar (see `item_proof_emotes` in player.rs)
+      emotes: [
+        ...wheelItems.filter((i) => i.slot !== "consumable"),
+        ...(bag ?? []).filter((i) => i.slot === "consumable"),
+      ],
+      players: others,
+      chests: { cosmetic: holds.cosmetic && !chest.cosmetic.busy, emote: holds.emote && !chest.emote.busy },
+      emote: useEmote,
+      resize: resizeTo,
+    },
+    say,
+    tell,
+  );
+
   const boxLeft = (L.w - L.boxW) / 2;
   const chestsRight = me[0] + L.w / 2 < S.w / 2;
   // Chests flank the score pill under the cat, so they never cover the art.
@@ -673,24 +692,11 @@ export default function Overlay() {
   const wheel = (shows("emoteBar", mine) && !drag) || !!aim; // stays while dragging out of it
   // What the score tag turns into for a while: typing, else what the app has to say
   // (`now`), else a new item, else what we said, else `later`.
-  const event: TagEvent | null = typing
+  const event: TagEvent | null = chat.open
     ? {
         k: "typing",
         part: "chatInput",
-        node: (
-          <input
-            autoFocus
-            maxLength={MAX_SPEECH}
-            placeholder="Say something…"
-            onKeyDown={(e) => {
-              if (e.key === "Enter") say(e.currentTarget.value);
-              if (e.key === "Escape") setTyping(false);
-            }}
-            onBlur={(e) => say(e.currentTarget.value)}
-            className="block bg-transparent px-3 text-xs leading-6 outline-none"
-            style={{ width: L.w - 16 }}
-          />
-        ),
+        node: chat.input(L.w - 16),
       }
     : now ?? (head && won !== undefined
       ? {
@@ -740,17 +746,15 @@ export default function Overlay() {
   const barTitle = `Click to ${prefs.hideCounter ? "always show" : "show only on hover"}`;
   const buttons = (
     <>
-      {lobby && (
-        <button
-          type="button"
-          title="Say something"
-          {...clicks("chatButton")}
-          onClick={() => setTyping(true)}
-          className={`pill flex size-6 items-center justify-center transition-opacity ${look("chatButton", mine)}`}
-        >
-          <MessageCircle className="size-3" />
-        </button>
-      )}
+      <button
+        type="button"
+        title="Say something"
+        {...clicks("chatButton")}
+        onClick={chat.start}
+        className={`pill flex size-6 items-center justify-center transition-opacity ${look("chatButton", mine)}`}
+      >
+        <MessageCircle className="size-3" />
+      </button>
       <button
         type="button"
         title="Menu"
@@ -881,6 +885,10 @@ export default function Overlay() {
           className="absolute left-0 flex flex-col items-center gap-1"
           style={{ top: rowTop, width: L.w, zIndex: z.me }}
         >
+          {/* the chat input's suggestions, over the cat */}
+          <div data-float className="absolute bottom-full mb-1 flex w-full justify-center">
+            {chat.list(me[1] - oy + rowTop - 8)}
+          </div>
           {/* score centered; ready chests hang off it toward more screen room, the hover buttons
               off the other end, so neither shifts it (the buttons stay mounted: the cat layout
               measures them, see `occupied`) */}
