@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 // @ts-ignore
 import { test } from "node:test";
-import { SNOWBALL } from "../lib/items.ts";
+import { applyPreset, SNOWBALL } from "../lib/items.ts";
 import { isCommand, runCommand, suggest, type Ctx } from "./commands.ts";
 
 const item = (id: number, name: string, slot: string) => ({ id, name, slot, qty: 2 }) as Ctx["items"][number];
@@ -14,7 +14,7 @@ function fake(over: Partial<Ctx> = {}) {
   const log: unknown[][] = [];
   const friends = [{ name: "Some Friend", lobby: "123" }] as Ctx["friends"];
   const c: Ctx = {
-    prefs: { alwaysSolid: false, equipped: { hat: 1, skin: 2 } } as unknown as Ctx["prefs"],
+    prefs: { alwaysSolid: false, equipped: { hat: 1, skin: 2 }, presets: [{ SkinItemId: -1, HatItemId: 3, BongosItemId: 0 }] } as unknown as Ctx["prefs"],
     update: (patch) => void log.push(["update", patch]),
     call: async <T>(command: string, args?: object) => {
       log.push([command, args]);
@@ -93,4 +93,15 @@ test("suggestions", () => {
   assert.equal(first("/eq"), "/equip ");
   assert.equal(first(":snowball a"), ":snowball Ann");
   assert.deepEqual(suggest("hello", c), []);
+});
+
+test("/preset", async () => {
+  assert.deepEqual(await did("/preset 1"), [["update", { equipped: { hat: 3 } }]]);
+  assert.deepEqual(await did("/preset save"), [["set_preset", { preset: { SkinItemId: 2, HatItemId: 1, BongosItemId: 0 }, keep: true }]]);
+  for (const t of ["/preset", "/preset 0", "/preset 2", "/preset x"]) await refuses(t);
+});
+
+test("outfit preset: none takes off, unowned leaves the slot, owned is worn", () => {
+  const preset = { SkinItemId: -1, HatItemId: 5, BongosItemId: 7 };
+  assert.deepEqual(applyPreset(preset, { hat: 1, skin: 2 }, (id) => id === 7), { hat: 1, bongos: 7 });
 });

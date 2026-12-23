@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
+import type { Preset, Prefs } from "./prefs.ts";
 
 /** Raw item definition as Steam publishes it (see Rust `ItemDef`). */
 type RawDef = { id: number; name: string; kind: string; tags: string; name_color: string };
@@ -56,6 +57,21 @@ export function craftable(owned: Item[] | null): Recipe | null {
 /** Id of the "wear none" tile, like the game's "none". */
 export const NONE = -1;
 
+/** The slot's item id in an outfit preset; 0 or less = none. */
+export const presetId = (p: Preset, slot: Cosmetic) => p[({ hat: "HatItemId", skin: "SkinItemId", bongos: "BongosItemId" } as const)[slot]];
+/** What is worn, as a preset. */
+export const toPreset = (o: Prefs["equipped"]): Preset => ({ SkinItemId: o.skin ?? NONE, HatItemId: o.hat ?? NONE, BongosItemId: o.bongos ?? 0 });
+/** What we wear after picking preset `p`: "none" takes the slot off, an item we don't own leaves it as it is. */
+export function applyPreset(p: Preset, equipped: Prefs["equipped"], owns: (id: number) => boolean): Prefs["equipped"] {
+  const next = { ...equipped };
+  for (const slot of COSMETICS) {
+    const id = presetId(p, slot);
+    if (id <= 0) delete next[slot];
+    else if (owns(id)) next[slot] = id;
+  }
+  return next;
+}
+
 export const CHEST_PRICE = 1000;
 export const CHEST_TOKEN = 98;
 export const EMOTE_CHEST_TOKEN = 90;
@@ -91,12 +107,15 @@ function toItem(d: RawDef, qty: number): Item {
 function useLive<T>(command: string, event: string): T | null {
   const [value, setValue] = useState<T | null>(null);
   useEffect(() => {
-    invoke<T | null>(command).then((v) => v && setValue(v)).catch(() => {});
+    invoke<T | null>(command).then((v) => v !== null && setValue(v)).catch(() => {});
     const un = listen<T>(event, (e) => setValue(e.payload));
     return () => void un.then((f) => f());
   }, [command, event]);
   return value;
 }
+
+/** Whether Steam is connected; true until Rust says otherwise. */
+export const useOnline = () => useLive<boolean>("get_online", "online") ?? true;
 
 /**
  * All item definitions plus the owned items (qty > 0) with their counts.

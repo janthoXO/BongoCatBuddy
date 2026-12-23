@@ -1,20 +1,24 @@
 //! Score, inventory, chests, crafting and emotes, with the game's background timers.
 
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use steamworks::Client;
+use steamworks::{CallbackHandle, Client, UserStatsStored};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::inventory::{self, Def, ItemDef, Stack};
-use crate::{Sh, Shared, lobby, menu, player, prefs};
+use crate::{Sh, Shared, lobby, menu, offline, player, prefs};
 
 /// Same cap the game uses before an i32 stat would overflow.
 const MAX_STAT: i32 = 2_147_483_646;
 /// The game uploads stats once a minute.
 const STORE_EVERY: Duration = Duration::from_secs(60);
+
+/// A load can take `inventory`'s timeout of 30 s.
+const LOAD_RETRY: Duration = Duration::from_secs(40);
 
 // Timings and item ids as the game uses them.
 const DROP_EVERY: Duration = Duration::from_secs(60);
@@ -33,10 +37,16 @@ const CHEST_PRICE: i32 = 1000;
 const CRAFT_RECIPES: [Def; 8] = [16, 17, 18, 19, 30, 31, 32, 33];
 const CRAFT_INPUT: u32 = 10;
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Score {
-    current: i32,
+    pub current: i32,
     lifetime: i32,
+}
+
+impl Score {
+    pub fn plus(self, taps: i32) -> Self {
+        Self { current: self.current.saturating_add(taps), lifetime: self.lifetime.saturating_add(taps) }
+    }
 }
 
 /// Mirrors the game's three stats: taps earned, lifetime taps, taps spent.
@@ -52,10 +62,16 @@ impl Stats {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Owned {
     def: Def,
     qty: u32,
+}
+
+impl Owned {
+    pub fn is(&self, def: Def) -> bool {
+        self.def == def && self.qty > 0
+    }
 }
 
 #[derive(Default)]
@@ -96,17 +112,14 @@ impl Economy {
         [Kind::Cosmetic, Kind::Emote].map(|k| !opening[k as usize] && inventory::count(stacks, k.token()) > 0)
     }
 
-    /// Ready chests we have the taps for, by `Kind`.
-    pub fn openable(&self) -> [bool; 2] {
-        if self.taps().is_none_or(|t| t < CHEST_PRICE) {
-            return [false; 2];
-        }
-        self.stacks.lock().unwrap().as_ref().map_or([false; 2], |s| self.chests_ready(s))
+    /// None until Steam gave us our stats; see `offline::score` for what to show.
+    pub fn live_score(&self) -> Option<Score> {
+        self.stats.lock().unwrap().as_ref().map(Stats::score)
     }
 
     /// Taps we can spend.
-    pub fn taps(&self) -> Option<i32> {
-        self.stats.lock().unwrap().as_ref().map(|s| s.score().current)
+    fn taps(&self) -> Option<i32> {
+        self.live_score().map(|s| s.current)
     }
 
     /// Our item instances for `defs`, one each; items we don't own are left out.
@@ -115,6 +128,14 @@ impl Economy {
         let stacks = stacks.as_ref().ok_or("inventory not loaded yet")?;
         Ok(defs.iter().filter_map(|&d| stacks.iter().find(|s| s.def == d && s.qty > 0)).map(|s| s.instance).collect())
     }
+}
+
+/// Ready chests we have the taps for, by `Kind`; none while offline.
+pub fn openable(sh: &Shared) -> [bool; 2] {
+    if !sh.online.load(Ordering::Relaxed) || !affordable(sh) {
+        return [false; 2];
+    }
+    sh.economy.stacks.lock().unwrap().as_ref().map_or([false; 2], |s| sh.economy.chests_ready(s))
 }
 
 /// Opens a chest from the native menu, then shows what was in it in the panel.
@@ -131,17 +152,19 @@ pub fn open_and_show(app: &AppHandle, kind: Kind) {
 
 #[tauri::command]
 pub fn get_score(state: Sh) -> Option<Score> {
-    state.economy.stats.lock().unwrap().as_ref().map(Stats::score)
+    offline::score(&state)
 }
 
 #[tauri::command]
 pub fn get_catalog(state: Sh) -> Option<Vec<ItemDef>> {
-    state.economy.catalog.lock().unwrap().clone()
+    let live = state.economy.catalog.lock().unwrap().clone();
+    live.or_else(|| offline::catalog(&state))
 }
 
 #[tauri::command]
 pub fn get_inventory(state: Sh) -> Option<Vec<Owned>> {
-    state.economy.stacks.lock().unwrap().as_deref().map(owned)
+    let live = state.economy.stacks.lock().unwrap().as_deref().map(owned);
+    live.or_else(|| offline::owned(&state))
 }
 
 /// An item out of a chest; `fresh` = we didn't own one before.
@@ -229,9 +252,6 @@ fn unpack(app: &AppHandle, sh: &Shared, kind: Kind, gift: bool) -> Result<Vec<Wo
     // Like the game: taps are only spent once Steam confirmed the exchange.
     if !gift {
         spend(app, sh, CHEST_PRICE);
-    }
-    for _ in &won {
-        bump_stat(sh, "TotalItems");
     }
     Ok(won)
 }
@@ -331,6 +351,9 @@ pub async fn craft(app: AppHandle, recipe: Def, items: Vec<(Def, u32)>) -> Resul
 /// Counts an emote use; consumables also lose one copy.
 #[tauri::command]
 pub async fn use_emote(app: AppHandle, def: Def) -> Result<(), String> {
+    if !app.state::<Arc<Shared>>().online.load(Ordering::Relaxed) {
+        return Ok(()); // only our own cat shows it
+    }
     blocking(app, move |app, sh| {
         bump_stat(sh, "EmotesUsed");
         if is_consumable(sh, def) {
@@ -351,8 +374,8 @@ fn is_consumable(sh: &Shared, def: Def) -> bool {
 
 /// Runs an inventory-changing operation, one at a time.
 fn locked<T>(sh: &Shared, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    if sh.steam.get().is_none() {
-        return Err("Steam not available".into());
+    if !sh.online.load(Ordering::Relaxed) {
+        return Err("No connection to Steam".into());
     }
     let _guard = sh.economy.busy.lock().unwrap();
     f().inspect_err(|e| log::warn!("command failed: {e}"))
@@ -379,7 +402,7 @@ async fn blocking<T: Send + 'static>(
     off_main(app, move |app, sh| locked(sh, || f(app, sh))).await
 }
 
-fn owned(stacks: &[Stack]) -> Vec<Owned> {
+pub fn owned(stacks: &[Stack]) -> Vec<Owned> {
     let mut out: Vec<Owned> = Vec::new();
     for s in stacks {
         match out.iter_mut().find(|o| o.def == s.def) {
@@ -402,6 +425,7 @@ fn exchanged(app: &AppHandle, sh: &Shared, inputs: &[(u64, u32)], result: &Resul
     };
     sh.player.touch();
     let _ = app.emit("inventory", now);
+    offline::keep_items(app, sh);
 }
 
 /// Reloads the inventory from Steam and tells the windows.
@@ -412,6 +436,7 @@ pub fn refresh(app: &AppHandle, sh: &Shared) {
             let _ = app.emit("inventory", owned(&stacks));
             *sh.economy.stacks.lock().unwrap() = Some(stacks);
             sh.player.touch();
+            offline::keep_items(app, sh);
         }
         Err(e) => log::warn!("inventory refresh failed: {e}"),
     }
@@ -439,11 +464,32 @@ fn bump_stat(sh: &Shared, name: &str) {
     }
 }
 
+/// Raises a stat to `v`; one that is higher stays.
+pub fn raise_stat(client: &Client, name: &str, v: i32) {
+    let us = client.user_stats();
+    if us.get_stat_i32(name).is_ok_and(|now| v > now) {
+        let _ = us.set_stat_i32(name, v);
+    }
+}
+
+/// Steam says when it stored our stats. Keep the handle alive.
+pub fn register(client: &Client, app: &AppHandle) -> CallbackHandle {
+    let app = app.clone();
+    client.register_callback(move |s: UserStatsStored| match s.result {
+        Ok(()) => offline::stored(&app, &app.state::<Arc<Shared>>()),
+        Err(e) => log::warn!("steam stats not stored: {e}"),
+    })
+}
+
 /// The economy's share of the main loop.
 pub struct Ticker {
     /// Taps not in the stats yet.
     pub pending: i32,
+    /// Taps not in the PawPass yet: it waits for the inventory. Its active season, once known.
+    pass_pending: i32,
+    pass_active: Option<i32>,
     last_store: Instant,
+    last_load: Option<Instant>,
     // None = never ran, so everything fires right after start.
     last_drop: Option<Instant>,
     last_promo: Option<Instant>,
@@ -452,7 +498,24 @@ pub struct Ticker {
 
 impl Ticker {
     pub fn new() -> Self {
-        Self { pending: 0, last_store: Instant::now(), last_drop: None, last_promo: None, last_manual: None }
+        Self {
+            pending: 0,
+            pass_pending: 0,
+            pass_active: None,
+            last_store: Instant::now(),
+            last_load: None,
+            last_drop: None,
+            last_promo: None,
+            last_manual: None,
+        }
+    }
+
+    /// Without Steam: its taps wait on disk.
+    pub fn wait(&mut self, app: &AppHandle, sh: &Shared) {
+        let n = std::mem::take(&mut self.pending);
+        if n > 0 {
+            offline::add_taps(app, sh, n);
+        }
     }
 
     /// Keeps the stats in sync and runs the game's background inventory timers.
@@ -467,9 +530,31 @@ impl Ticker {
             let _ = app.emit("catalog", &defs);
             *sh.economy.catalog.lock().unwrap() = Some(defs);
             sh.player.touch();
+            offline::keep_items(app, sh);
+        }
+        let online = sh.online.load(Ordering::Relaxed);
+        if online && sh.economy.stacks.lock().unwrap().is_none() && due(self.last_load, LOAD_RETRY) {
+            self.last_load = Some(Instant::now());
+            let (app, sh) = (app.clone(), sh.clone());
+            thread::spawn(move || refresh(&app, &sh));
         }
 
-        // Stats arrive shortly after init; taps made before that are kept in `pending`.
+        if let Some(game) = sh.pawpass.get()
+            && let Some(stacks) = sh.economy.stacks.lock().unwrap().as_deref()
+        {
+            if self.pass_pending > 0 {
+                let active = self.pass_active.get_or_insert(game.active);
+                game.add_taps(client, stacks, active, std::mem::take(&mut self.pass_pending));
+            }
+            if self.last_store.elapsed() >= STORE_EVERY
+                && let Some(n) = game.total_items(stacks)
+            {
+                raise_stat(client, "TotalItems", n);
+            }
+        }
+
+        // Stats arrive shortly after init; taps made before that wait like without Steam. After
+        // that Steam takes them, also in its own offline mode.
         let mut stats = sh.economy.stats.lock().unwrap();
         let mut changed = self.pending > 0;
         if stats.is_none() {
@@ -478,16 +563,25 @@ impl Ticker {
                 us.get_stat_i32("BongoBeat"),
                 us.get_stat_i32("BongoMinus"),
             ) else {
-                return;
+                drop(stats);
+                return self.wait(app, sh);
             };
             log::info!("steam stats loaded: BongoTap={tap} BongoBeat={beat} BongoMinus={minus}");
             *stats = Some(Stats { tap: tap.max(minus), beat, minus });
             changed = true;
+            let waited = offline::connect(app, sh, &client.user().steam_id().raw().to_string(), beat);
+            if waited > 0 {
+                log::info!("adding {waited} taps made without steam");
+                self.pending = self.pending.saturating_add(waited);
+                // stored right away, on this tick
+                self.last_store = Instant::now().checked_sub(STORE_EVERY).unwrap_or(self.last_store);
+            }
         }
         let s = stats.as_mut().unwrap();
         if changed {
             s.tap = s.tap.saturating_add(self.pending).min(MAX_STAT);
             s.beat = s.beat.saturating_add(self.pending).min(MAX_STAT);
+            self.pass_pending = self.pass_pending.saturating_add(self.pending);
             self.pending = 0;
             let _ = us.set_stat_i32("BongoTap", s.tap);
             let _ = us.set_stat_i32("BongoBeat", s.beat);
@@ -501,6 +595,9 @@ impl Ticker {
         drop(stats);
 
         // Background inventory jobs, each on its own thread so taps never stall.
+        if !online {
+            return;
+        }
         let Some(stacks) = sh.economy.stacks.lock().unwrap().clone() else { return };
         if due(self.last_drop, DROP_EVERY) {
             self.last_drop = Some(Instant::now());

@@ -32,6 +32,8 @@ ureq = "3"
 tauri-plugin-log = "2.10.1"
 log = "0.4.34"
 base64 = "0.22"
+# already in through tauri; today's local date for the PawPass
+time = { version = "0.3", features = ["local-offset"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # turn the windows into panels, so they show over fullscreen apps

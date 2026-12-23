@@ -7,15 +7,19 @@ mod input;
 mod inventory;
 mod lobby;
 mod menu;
+mod offline;
 mod opener;
 mod overlay;
+mod pawpass;
 mod player;
 mod prefs;
+mod presets;
 mod tray_cat;
 mod tray_only;
+mod unity;
 mod window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -26,6 +30,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 const APP_ID: u32 = 3419430;
 const TICK: Duration = Duration::from_millis(16);
+/// How often the score and taps made without Steam go to disk (see `offline`).
+const SAVE_EVERY: Duration = Duration::from_secs(10);
 
 /// State every part can reach. Each feature keeps its own in its module.
 #[derive(Default)]
@@ -38,6 +44,12 @@ struct Shared {
     /// Steam says the game is installed: we share its outfit (see gameprefs).
     game_installed: AtomicBool,
     notice: Mutex<Option<String>>,
+    /// Steam is connected to its servers. Else what we show may be from last time (see `offline`),
+    /// and nothing that needs Steam may run.
+    online: AtomicBool,
+    offline: offline::Offline,
+    /// Set once Steam is up, if the installed game could be read.
+    pawpass: OnceLock<pawpass::Game>,
     economy: economy::Economy,
     lobby: lobby::Lobby,
     overlay: overlay::Overlay,
@@ -49,6 +61,22 @@ struct Shared {
 type Sh<'a> = State<'a, Arc<Shared>>;
 
 #[tauri::command]
+fn get_online(state: Sh) -> bool {
+    state.online.load(Ordering::Relaxed)
+}
+
+/// Written aside and moved in, so a crash never leaves half a file.
+fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let write = || {
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, bytes)?;
+        std::fs::rename(&tmp, path)
+    };
+    write().map_err(|e: std::io::Error| e.to_string())
+}
+
+#[tauri::command]
 fn get_art(state: Sh) -> Option<String> {
     state.art.get().map(|p| p.to_string_lossy().into_owned())
 }
@@ -56,9 +84,20 @@ fn get_art(state: Sh) -> Option<String> {
 /// Path of one of the game's item sprites the CDN lacks (bongo parts), see `art::item`.
 #[tauri::command]
 async fn item_art(app: AppHandle, state: Sh<'_>, name: String) -> Result<String, String> {
-    let install = state.install.get().filter(|d| !d.is_empty()).ok_or("game not installed")?;
+    // not known without Steam: what we extracted before is still there
+    let install = state.install.get().map_or("", |d| d);
     let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
     art::item(&data, install, &name).map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string())
+}
+
+/// Path of our copy of a CDN sprite, see `art::cdn`.
+#[tauri::command]
+async fn cdn_art(app: AppHandle, name: String) -> Result<String, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || art::cdn(&data, &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -94,6 +133,7 @@ fn notify(app: &AppHandle, shared: &Shared, msg: Option<String>) {
 }
 
 const STARTING: &str = "Starting Steam…";
+const NO_STEAM: &str = "Steam not available";
 
 /// Shows the log file in Finder / Explorer, so users can attach it to a bug report.
 fn open_logs(app: &AppHandle) -> Result<(), String> {
@@ -102,27 +142,33 @@ fn open_logs(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Connects to Steam, starting it through the steam:// handler if it isn't running.
-/// Runs on its own thread so the windows show while Steam boots.
+/// Runs on its own thread so the windows show while Steam boots. Never gives up: after two minutes it
+/// goes on quietly and slower.
 fn connect_steam(app: &AppHandle, sh: &Shared) {
-    let mut res = Client::init_app(APP_ID);
-    if res.is_err() {
-        if opener::open("steam://").is_ok() {
-            notify(app, sh, Some(STARTING.into()));
-            for _ in 0..60 {
-                thread::sleep(Duration::from_secs(2));
-                res = Client::init_app(APP_ID);
-                if res.is_ok() {
-                    break;
-                }
+    const TRIES: u32 = 60;
+    let mut n = 0;
+    let client = loop {
+        let e = match Client::init_app(APP_ID) {
+            Ok(c) => break c,
+            Err(e) => e,
+        };
+        if n == 0 {
+            if opener::open("steam://").is_ok() {
+                notify(app, sh, Some(STARTING.into()));
+            } else {
+                n = TRIES;
             }
         }
-    }
-    let client = match res {
-        Ok(c) => c,
-        Err(e) => return notify(app, sh, Some(format!("Steam not available: {e:?}"))),
+        if n == TRIES {
+            log::warn!("{NO_STEAM}: {e:?}");
+            // with a score from last time the cat is all there, nothing to explain
+            notify(app, sh, offline::score(sh).is_none().then(|| format!("{NO_STEAM}: {e:?}")));
+        }
+        n += 1;
+        thread::sleep(Duration::from_secs(if n <= TRIES { 2 } else { 30 }));
     };
-    // Clear "Starting Steam…", but not a notice that came in meanwhile.
-    if sh.notice.lock().unwrap().as_deref() == Some(STARTING) {
+    // Clear what we said about it, but not a notice that came in meanwhile.
+    if sh.notice.lock().unwrap().as_ref().is_some_and(|m| m == STARTING || m.starts_with(NO_STEAM)) {
         notify(app, sh, None);
     }
     let install = client.apps().app_install_dir(AppId(APP_ID));
@@ -136,6 +182,10 @@ fn connect_steam(app: &AppHandle, sh: &Shared) {
         let _ = sh.art.set(art);
     }
     let _ = sh.steam.set(client);
+    match pawpass::load(&install) {
+        Ok(g) => drop(sh.pawpass.set(g)),
+        Err(e) => log::warn!("no PawPass progress, the game can't be read: {e}"),
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -165,6 +215,7 @@ pub fn run() {
                 let _ = shared.art.set(art);
             }
             prefs::load(&handle, &shared);
+            offline::load(&handle, &shared);
             app.manage(shared.clone());
             let (h, sh) = (handle.clone(), shared.clone());
             thread::spawn(move || connect_steam(&h, &sh));
@@ -183,6 +234,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_art,
+            get_online,
+            cdn_art,
+            presets::set_preset,
             economy::get_score,
             get_notice,
             economy::get_catalog,
@@ -221,8 +275,12 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {
-            if let (RunEvent::Exit, Some(c)) = (event, app.state::<Arc<Shared>>().steam.get()) {
-                let _ = c.user_stats().store_stats();
+            if let RunEvent::Exit = event {
+                let sh = app.state::<Arc<Shared>>();
+                offline::save(app, &sh);
+                if let Some(c) = sh.steam.get() {
+                    let _ = c.user_stats().store_stats();
+                }
             }
         });
 }
@@ -230,6 +288,8 @@ pub fn run() {
 /// Pumps Steam callbacks and passes counted presses to the overlay, the lobby and the score.
 fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
     let mut last_poll = Instant::now();
+    let mut looked: Option<Instant> = None;
+    let mut saved = Instant::now();
     let mut callbacks = None;
     let mut economy = economy::Ticker::new();
     let mut player = player::Ticker::default();
@@ -244,11 +304,28 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
         }
         tray_only.tick(&app, &sh, n);
         menu::tick(&app, &sh);
-        let Some(client) = sh.steam.get() else { continue };
+        if saved.elapsed() >= SAVE_EVERY {
+            saved = Instant::now();
+            offline::save(&app, &sh);
+        }
+        let Some(client) = sh.steam.get() else {
+            economy.wait(&app, &sh);
+            continue;
+        };
+        if looked.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            looked = Some(Instant::now());
+            let online = client.user().logged_on();
+            if sh.online.swap(online, Ordering::Relaxed) != online {
+                log::info!("steam {}", if online { "online" } else { "offline" });
+                let _ = app.emit("online", online);
+                sh.player.touch();
+                sh.menu.touch();
+            }
+        }
         if callbacks.is_none() {
-            callbacks = Some(lobby::register(client, &app));
-            let (app, sh) = (app.clone(), sh.clone());
-            thread::spawn(move || economy::refresh(&app, &sh));
+            let mut all = lobby::register(client, &app);
+            all.push(economy::register(client, &app));
+            callbacks = Some(all);
         }
         client.run_callbacks();
         lobby::tick(client, &app, &sh.lobby, n as u32, &mut last_poll);

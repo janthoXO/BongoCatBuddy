@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Heart, Menu, MessageCircle, PawPrint } from "lucide-react";
-import { useItems, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, isCosmetic, NONE, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Cosmetic, type Item } from "@/lib/items";
+import { useItems, useOnline, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, isCosmetic, NONE, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Cosmetic, type Item } from "@/lib/items";
 import { ALT, CAT_SCALE, MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { useScore } from "@/lib/score";
 import Chest, { type Kind, type Opening, type Won } from "./Chest";
@@ -268,7 +268,8 @@ export default function Overlay() {
     .map((id) => owned(id))
     .filter((i): i is Item => !!i)
     .slice(0, MAX_WHEEL_EMOTES);
-  const holds = { cosmetic: (catalog?.get(CHEST_TOKEN)?.qty ?? 0) > 0, emote: (catalog?.get(EMOTE_CHEST_TOKEN)?.qty ?? 0) > 0 };
+  const online = useOnline(); // no chests to open without Steam
+  const holds = { cosmetic: online && (catalog?.get(CHEST_TOKEN)?.qty ?? 0) > 0, emote: online && (catalog?.get(EMOTE_CHEST_TOKEN)?.qty ?? 0) > 0 };
 
   const L = layout(prefs.catScale, !!bongos);
 

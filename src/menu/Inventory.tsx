@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { BanIcon, CheckIcon, DicesIcon, EyeIcon, EyeOffIcon, HammerIcon, ListFilterIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
+import { BanIcon, BookmarkPlusIcon, CheckIcon, DicesIcon, EyeIcon, EyeOffIcon, HammerIcon, ListFilterIcon, PackageOpenIcon, SearchIcon, StarIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { NONE, QUALITIES, craftable, isCosmetic, tryOn, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
-import { MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
+import { COSMETICS, NONE, QUALITIES, applyPreset, craftable, isCosmetic, presetId, toPreset, tryOn, useItems, useOnline, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
+import { MAX_WHEEL_EMOTES, usePrefs, type Preset, type Prefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, QualityDot, tint } from "./ItemIcon";
 
@@ -33,9 +33,10 @@ function categoryOf(i: Item): Category | null {
   return null;
 }
 
-/** First tile of hats and bongos: wear none. */
-const none = (slot: "hat" | "bongos"): Item => ({
-  id: NONE, name: slot === "hat" ? "No hat" : "No bongos", slot, quality: null,
+const NONE_NAMES: Record<Cosmetic, string> = { hat: "No hat", skin: "Default skin", bongos: "No bongos" };
+/** Wear none: first tile of hats and bongos, and what presets try on for an empty slot. */
+const none = (slot: Cosmetic): Item => ({
+  id: NONE, name: NONE_NAMES[slot], slot, quality: null,
   craftQuality: null, craftGroup: null, color: "", qty: 0,
 });
 const noneFor = (c: Category) => (c === "hat" || c === "bongos" ? none(c) : null);
@@ -45,6 +46,12 @@ const toggle = (list: number[], id: number) =>
 
 const segment =
   "h-7 rounded-md px-3 text-sm aria-pressed:bg-card dark:aria-pressed:bg-white/15 aria-pressed:text-foreground aria-pressed:shadow-sm aria-pressed:hover:bg-card";
+
+const checkBadge = (
+  <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-card">
+    <CheckIcon className="size-3" strokeWidth={3} />
+  </span>
+);
 
 /** Pointing at an item tries it on (see `tryOn`), a click wears it or puts it in the emote wheel, right click marks it as favorite or hides it. */
 export function Inventory({ focus, onCraft }: {
@@ -60,6 +67,8 @@ export function Inventory({ focus, onCraft }: {
   const [menuFor, setMenuFor] = useState<Item | null>(null);
   const [query, setQuery] = useState("");
   const [qualities, setQualities] = useState<Quality[]>([]);
+  const [presetMenu, setPresetMenu] = useState<Preset | null>(null);
+  const online = useOnline();
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -152,6 +161,23 @@ export function Inventory({ focus, onCraft }: {
     } catch (e) {
       toast.error(String(e));
     }
+  }
+
+  const owns = (id: number) => !!owned?.some((i) => i.id === id);
+  const outfit = toPreset({ skin: worn("skin")?.id, hat: worn("hat")?.id, bongos: worn("bongos")?.id });
+  const isWorn = (p: Preset) => COSMETICS.every((s) => Math.max(presetId(p, s), 0) === Math.max(presetId(outfit, s), 0));
+  const setPreset = (preset: Preset, keep: boolean) =>
+    void invoke("set_preset", { preset, keep }).catch((e) => toast.error(String(e)));
+  /** what picking `p` would change, to try it on */
+  const presetItems = (p: Preset) =>
+    COSMETICS.flatMap((s) => {
+      const id = presetId(p, s);
+      return id <= 0 ? none(s) : owns(id) ? (catalog?.get(id) ?? []) : [];
+    });
+  function wearPreset(p: Preset) {
+    setMarked(null);
+    update({ equipped: applyPreset(p, prefs.equipped, owns) });
+    tryOn(); // worn now
   }
 
   return (
@@ -249,6 +275,71 @@ export function Inventory({ focus, onCraft }: {
           ))}
         </ToggleGroup>
       </div>
+      {owned && (
+        <ContextMenu>
+          <ContextMenuTrigger
+            className="flex shrink-0 gap-2 overflow-x-auto p-1"
+            onPointerLeave={() => tryOn()}
+            onBlur={() => tryOn()}
+            onContextMenu={(e) => {
+              const n = (e.target as Element).closest<HTMLElement>("[data-preset]")?.dataset.preset;
+              if (n !== undefined) return setPresetMenu(prefs.presets[Number(n)]);
+              // nothing to do for "save" or between the tiles
+              e.preventBaseUIHandler();
+              e.preventDefault();
+            }}
+          >
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    disabled={!online || !COSMETICS.some(worn) || prefs.presets.some(isWorn)}
+                    onClick={() => setPreset(outfit, true)}
+                    aria-label="Save outfit"
+                    className="size-10 shrink-0 rounded-lg bg-card"
+                  />
+                }
+              >
+                <BookmarkPlusIcon />
+              </TooltipTrigger>
+              <TooltipContent>Save outfit</TooltipContent>
+            </Tooltip>
+            {prefs.presets.map((p, n) => {
+              const parts = COSMETICS.flatMap((s) => catalog?.get(presetId(p, s)) ?? []);
+              const label = parts.map((i) => i.name).join(", ") || "Nothing worn";
+              return (
+                <button
+                  key={n}
+                  type="button"
+                  data-preset={n}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={isWorn(p)}
+                  onPointerEnter={() => tryOn(...presetItems(p))}
+                  onPointerLeave={() => tryOn()}
+                  onFocus={(e) => e.currentTarget.matches(":focus-visible") && tryOn(...presetItems(p))}
+                  onClick={() => wearPreset(p)}
+                  className="relative flex h-10 min-w-10 shrink-0 items-center justify-center -space-x-2.5 rounded-lg bg-card px-1.5 outline-none transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/60"
+                >
+                  {parts.map((i) => (
+                    <ItemIcon key={i.id} item={i} className="size-7" />
+                  ))}
+                  {isWorn(p) && checkBadge}
+                </button>
+              );
+            })}
+          </ContextMenuTrigger>
+          {presetMenu && (
+            <ContextMenuContent>
+              <ContextMenuItem disabled={!online} onClick={() => setPreset(presetMenu, false)}>
+                <Trash2Icon />
+                Delete preset
+              </ContextMenuItem>
+            </ContextMenuContent>
+          )}
+        </ContextMenu>
+      )}
       <ScrollArea className="min-h-0 flex-1">
         {!owned ? (
           <div className="grid grid-cols-[repeat(auto-fill,64px)] gap-2.5 p-1.5">
@@ -314,11 +405,7 @@ export function Inventory({ focus, onCraft }: {
                     {prefs.favorites.includes(i.id) && (
                       <StarIcon className="absolute top-1 left-1 size-3.5 fill-primary text-primary" />
                     )}
-                    {isEquipped(i) && (
-                      <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary text-primary-foreground ring-2 ring-card">
-                        <CheckIcon className="size-3" strokeWidth={3} />
-                      </span>
-                    )}
+                    {isEquipped(i) && checkBadge}
                   </TooltipTrigger>
                   <TooltipContent>{i.name}</TooltipContent>
                 </Tooltip>
@@ -340,7 +427,7 @@ export function Inventory({ focus, onCraft }: {
         )}
       </ScrollArea>
       {recipe && (
-        <Button variant="secondary" size="sm" className="self-end" onClick={() => onCraft(recipe)}>
+        <Button variant="secondary" size="sm" className="self-end" disabled={!online} onClick={() => onCraft(recipe)}>
           <HammerIcon />
           Craft
         </Button>

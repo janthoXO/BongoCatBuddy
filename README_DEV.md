@@ -29,7 +29,9 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `lib.rs` - app setup, command list, `Shared` state, Steam startup (`connect_steam`), main loop (Steam callbacks, taps to stats, lobby tick, player), small art / log commands.
 - `economy.rs` - score, inventory state, chests, crafting, emotes, background drop timers (`Ticker::tick`).
 - `prefs.rs` - all settings and local item state, saved in `<app data>/prefs.json` (dev builds: `prefs.dev.json`). See Prefs.
-- `player.rs` - what our player does without any window: lobby member data, rejoin last lobby, random outfit, outfit shared with the game. Runs in the main loop when something changed (`Player::touch`).
+- `offline.rs` - what we last knew from Steam (items, score) and the taps made without it. See Offline.
+- `presets.rs` - outfit presets, shared with the game (see Steam).
+- `player.rs` - what our player does without any window: lobby member data, rejoin last lobby, random outfit, state shared with the game. Runs in the main loop when something changed (`Player::touch`).
 - `tray_only.rs` - tray-only mode: hides the overlay, tray icon taps along (`icon`, `Ticker::tick`).
 - `overlay.rs` - overlay window setup, click-through and hover hit testing (`update_hit`, `set_hit_rects`).
 - `tray_cat.rs` - the tray icon in our own skin, hat and bongos (see Tray only).
@@ -39,8 +41,10 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (taps, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
+- `pawpass.rs` - seasonal PawPass progress and the item total, by the game's own rules (see Steam).
+- `unity.rs` - reads objects out of the game's Unity files, for `art.rs` and `pawpass.rs`.
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
-- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit and its favorites (see Steam). `read` / `write` / `dump`, one adapter per system.
+- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit, emote wheel, presets, favorites and hidden items (see Steam). `read` / `write` / `write_flag` / `dump`, one adapter per system.
 - `devdriver.rs` - debug-only remote control.
 
 One module per feature. Only when a feature has several real implementations it becomes a folder: `mod.rs` = port and shared code, plus one adapter per system (`macos.rs`, `windows.rs`, `other.rs`) or per kind (`input/`). No files for no-ops.
@@ -71,13 +75,27 @@ Inventory: one slot each for hat, skin, bongos (`COSMETICS` in `items.ts`). Hats
 
 ## Steam
 
-- `connect_steam` on own thread: `Client::init_app(3419430)`. Fail = open `steam://`, retry every 2 s up to 2 min, notice "Starting Steam…". Windows show before. `Shared.steam` / `Shared.art` are `OnceLock`, empty until connect. Main loop register callbacks + load inventory on first tick with client.
+- `connect_steam` on own thread: `Client::init_app(3419430)`. Fail = open `steam://`, retry every 2 s for 2 min with notice "Starting Steam…", then every 30 s quietly, forever. Windows show before. `Shared.steam` / `Shared.art` are `OnceLock`, empty until connect. Main loop register callbacks on first tick with client, load inventory once online (again every 40 s until it worked).
 - `build.rs` copies Steam runtime lib (`libsteam_api.dylib` / `steam_api64.dll`; `libsteam_api.so` on Linux) from `steamworks-sys` crate sources (version from `Cargo.lock`) into `target/<profile>/`, next to the binary.
 - `tauri.conf.json` bundles it into macOS app: `Contents/MacOS/libsteam_api.dylib`.
 - `tauri.windows.conf.json` bundles `steam_api64.dll` next to the exe.
 - Outfit shared with the game: its Unity PlayerPrefs `EQUIPPED_ITEMS_3`, JSON list of equipped item ids (hat, skin, bongos; slot comes from the item, old saves repeat ids or hold -1). macOS via `defaults` (domain `com.Irox-Games.BongoCat`, never the plist file, cfprefsd caches). Windows `HKCU\Software\Irox Games\BongoCat`, value `EQUIPPED_ITEMS_3_h<djb2-xor hash>`, REG_BINARY UTF-8 + 0, via `reg.exe` (untested). Only when Steam says the game is installed, checked each start. Start: game's value changed since last sync (`gameOutfit` pref) = worn in game meanwhile, we take it; else game gets ours. Game and Buddy can't run at once (see Joining from Steam), so no live conflict.
-- Favorites come from the game too, one way: it keeps an int `Favorite_<item id>` per favorite, no key = none. At start we take what was marked or unmarked there since we last looked (`gameFavorites` pref). Ours never go to the game.
+- Emote wheel: same, `EQUIPPED_EMOTES_3`, JSON list of ids, order counts (`gameEmotes` pref). An empty wheel in the game before the first sync doesn't clear ours.
+- Favorites and hidden items, both ways: the game keeps an int `Favorite_<item id>` / `Hidden_<item id>` each, no key = none. At start we take what was marked or unmarked there since we last synced (`gameFavorites`, `gameHidden` prefs), after that ours go there (`give` in `player.rs`).
+- PawPass: taps also raise `PP_PR_<season>` of the active pass, if we joined it (own its free or premium key) and never past its total. Season dates, keys and totals and the item flags behind `TotalItems` are read at startup from the installed game (`pawpass.rs`), so a new season needs no update here. If that fails, a line in the log and neither is counted. `PP_PR_2609` is never written while it is 0, since the game moves old progress there only then. `PP_ACTIVE` is only read.
+- If outfit or wheel can't be read, nothing of these is written in that run.
+- Outfit presets: PlayerPrefs `PRESETS` + Steam Cloud `presets.json`, both `[{"SkinItemId","HatItemId","BongosItemId"}]`, none = -1 / -1 / 0. The game merges both on start, so a change goes to both. Not readable = error, nothing written. `presets` pref = our copy to show. A second computer can bring a deleted one back from its local copy, like in the game.
 - Main loop pumps Steam callbacks and lobby tick. Stats uploaded about once a minute like the game.
+
+## Offline
+
+Steam not running, or not connected to its servers (`logged_on`, checked every second) = `Shared.online` false, `online` event, "Offline" in the panel. Chests, crafting, presets and lobby are off (`economy::locked`, UI), the rest goes on.
+
+- `items.json` (catalog, owned items) and `score.json` in app data (dev builds: `*.dev.json`). `get_catalog` / `get_inventory` / `get_score` give these until Steam delivers. Never mixed into `economy.stacks`: they are only to look at.
+- Art of what we wear is kept in `art/cdn/` (`art::cdn`, bongos in `art/items/`). `CatFigure` asks for it when the CDN fails.
+- Taps while there is no client, or no stats from it, wait in `score.json` by Steam account, saved every 10 s and on quit. On connect they are added to Steam's value. `sent` = lifetime taps before + how many, until Steam confirms (`UserStatsStored`): next start compares it with Steam's value, so taps are neither lost nor added twice.
+- Once stats are loaded, Steam gets all taps, also in its own offline mode (not tested what it does with them).
+- Lobby rejoin and game sync run only when online. `lastLobby` stays when Steam is the reason a rejoin failed.
 
 ## Logs
 

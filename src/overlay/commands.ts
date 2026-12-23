@@ -1,5 +1,5 @@
 // Relative imports with an ending: `pnpm test` runs this in plain node, which knows no "@/".
-import { CHEST_PRICE, COSMETICS, isCosmetic, SNOWBALL, type Cosmetic, type Item } from "../lib/items.ts";
+import { applyPreset, CHEST_PRICE, COSMETICS, isCosmetic, SNOWBALL, toPreset, type Cosmetic, type Item } from "../lib/items.ts";
 import { CAT_SCALE, type Prefs } from "../lib/prefs.ts";
 import type { Friend, LobbyState, Target } from "@/lib/lobby";
 import type { Score } from "@/lib/score";
@@ -89,6 +89,22 @@ export const COMMANDS: Command[] = [
       if (!COSMETICS.includes(arg as Cosmetic)) throw "/unequip hat, skin or bongos";
       const { [arg as Cosmetic]: _, ...rest } = c.prefs.equipped;
       c.update({ equipped: rest });
+    },
+  },
+  {
+    names: ["preset"],
+    hint: "Wear a saved outfit, or save this one",
+    args: (c) => ["save", ...c.prefs.presets.map((_, i) => String(i + 1))],
+    run: async (arg, c) => {
+      if (arg === "save") {
+        if (!Object.keys(c.prefs.equipped).length) throw "You wear nothing to save";
+        await c.call("set_preset", { preset: toPreset(c.prefs.equipped), keep: true });
+        return "Outfit saved";
+      }
+      // numbered as in the Wardrobe
+      const p = /^\d+$/.test(arg) ? c.prefs.presets[Number(arg) - 1] : undefined;
+      if (!p) throw c.prefs.presets.length ? `/preset save, or 1 to ${c.prefs.presets.length}` : "No presets yet: /preset save";
+      c.update({ equipped: applyPreset(p, c.prefs.equipped, (id) => c.items.some((i) => i.id === id)) });
     },
   },
   {
