@@ -7,7 +7,8 @@ import { CH, MAX_SPEECH, lobbySend, onLobbyMsg, outfitOf, parseEmote, remoteLayo
 import { CatFigure } from "@/components/CatFigure";
 import { EmoteParticle } from "@/components/EmoteParticle";
 import { remeasure } from "@/lib/mask";
-import { GHOST, Tag, type TagEvent } from "./Tag";
+import { clicks, look, type CatState } from "./parts";
+import { Tag, type TagEvent } from "./Tag";
 
 const HIT_MS = 100;
 const AFK_MS = 120_000; // no taps for this long: away, like the game
@@ -17,9 +18,7 @@ export function RemoteCat({
   member,
   catalog,
   prefs,
-  hovered,
-  ghost,
-  pinned,
+  state,
   onToggleName,
   chestsRight,
   x,
@@ -33,12 +32,9 @@ export function RemoteCat({
   member: Member;
   catalog: Map<number, Item> | null;
   prefs: Prefs;
-  /** the mouse is over this cat's box (CSS :hover is unreliable in the click-through overlay) */
-  hovered: boolean;
-  /** see-through: hovered while clicks go through it (Alt not held), or another cat dropped here swaps with it */
-  ghost: boolean;
-  /** the name tag always shows, else only on hover; clicking it calls `onToggleName` */
-  pinned: boolean;
+  /** what its parts go by (see `parts.ts`) */
+  state: CatState;
+  /** the name tag was clicked: always show it, or only on hover */
   onToggleName: () => void;
   /** chests hang off the name tag's right end (more screen room there), else its left */
   chestsRight: boolean;
@@ -156,7 +152,6 @@ export function RemoteCat({
   }, [member?.chest_ready, member?.emote_chest_ready]);
 
   const won = head && (catalog?.get(head.id) ?? null);
-  const compact = !pinned && !hovered;
   const shown = (kind: Kind, ready: boolean) => ready && (!hidden[kind] || fx === kind);
 
   const gift = async (e: React.MouseEvent, kind: Kind) => {
@@ -178,7 +173,7 @@ export function RemoteCat({
   ];
 
   const event: TagEvent | null = err
-    ? { k: err.k, text: err.text, ms: 3000, onDone: () => setErr((e) => (e?.k === err.k ? null : e)) }
+    ? { k: err.k, part: "notice", text: err.text, ms: 3000, onDone: () => setErr((e) => (e?.k === err.k ? null : e)) }
     : head && won !== undefined
       ? {
           k: head.k,
@@ -219,12 +214,13 @@ export function RemoteCat({
       <button
         key={kind}
         type="button"
+        {...clicks("giftChest")}
         title={`Open ${member.name}'s chest for ${CHEST_PRICE} taps`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => void gift(e, kind)}
         // collapsed: invisible but there, so the layout stays put
         className={`pill pointer-events-auto relative flex size-6 items-center justify-center transition-opacity ${
-          compact && fx !== kind ? "opacity-0" : ""
+          fx === kind ? "" : look("giftChest", state)
         }`}
       >
         {kind === "emote" ? <Smile className="size-3.5 text-primary" /> : <Gift className="size-3.5 text-primary" />}
@@ -249,7 +245,8 @@ export function RemoteCat({
       }}
     >
       <div
-        className={`pointer-events-auto absolute transition-opacity ${ghost ? GHOST : ""}`}
+        {...clicks("cat")}
+        className={`pointer-events-auto absolute transition-opacity ${look("cat", state)}`}
         style={{ left: (L.w - L.figW) / 2, top: L.top, width: L.figW, height: L.figH }}
         onPointerDown={drag.onPointerDown}
         onClick={() => {
@@ -295,15 +292,14 @@ export function RemoteCat({
         <div className="relative flex items-center">
           <Tag
             rest={<span className="block max-w-28 truncate px-2 text-xs font-medium leading-6">{member.name}</span>}
-            look={pinned ? "show" : hovered ? "dim" : "collapse"}
+            cat={state}
             dots={[shown("cosmetic", member.chest_ready), shown("emote", member.emote_chest_ready)]}
             event={event}
             onClick={onToggleName}
-            title={`Click to ${pinned ? "show only on hover" : "always show"}`}
+            title={`Click to ${state.pinned ? "show only on hover" : "always show"}`}
             max={L.w - 8}
             hit={`tag:${member.id}`}
-            ghost={ghost && !err}
-            held={tagHeld && !ghost}
+            held={tagHeld}
             room={room}
             sides={chestsRight ? [null, chestPills] : [chestPills, null]}
           />
