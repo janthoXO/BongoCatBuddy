@@ -1,11 +1,13 @@
 //! Tray only: the overlay is hidden and the tray icon is the cat. It taps along, shows the taps, and
 //! a dot when a chest can be opened. Everything else goes on as always, none of it needs the overlay.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::{AppHandle, Manager};
 
+use crate::tray_cat::TrayCat;
 use crate::{Shared, window};
 
 /// A paw stays down this long, like on the overlay (`HIT_MS`).
@@ -23,7 +25,7 @@ const CHEEK: (usize, usize) = (24, 42);
 const DOT: (f64, f64, f64) = (121.0, 10.0, 9.0);
 
 /// The icon with paw `hit` (0 left, 1 right) on the table, and the chest dot.
-pub fn icon(hit: Option<usize>, dot: bool) -> Image<'static> {
+fn icon(hit: Option<usize>, dot: bool) -> Image<'static> {
     let (w, h) = (ICON.width() as usize, ICON.height() as usize);
     let src = ICON.rgba();
     let mut out = src.to_vec();
@@ -48,15 +50,24 @@ pub fn icon(hit: Option<usize>, dot: bool) -> Image<'static> {
             }
         }
     }
-    if cfg!(windows) { square(&out, w, h) } else { Image::new_owned(out, w as u32, h as u32) }
+    Image::new_owned(out, w as u32, h as u32)
+}
+
+/// The icon before the first tick.
+pub fn start_icon() -> Image<'static> {
+    let i = icon(None, false);
+    if cfg!(windows) { square(&i) } else { i }
 }
 
 /// Windows squeezes any icon into a square: center it in one instead.
-fn square(rgba: &[u8], w: usize, h: usize) -> Image<'static> {
-    let mut out = vec![0; (w - h) / 2 * w * 4];
-    out.extend_from_slice(rgba);
-    out.resize(w * w * 4, 0);
-    Image::new_owned(out, w as u32, w as u32)
+fn square(i: &Image) -> Image<'static> {
+    let (w, h) = (i.width() as usize, i.height() as usize);
+    let n = w.max(h);
+    let mut out = vec![0; n * n * 4];
+    for (y, row) in i.rgba().chunks_exact(w * 4).enumerate() {
+        out[((y + (n - h) / 2) * n + (n - w) / 2) * 4..][..w * 4].copy_from_slice(row);
+    }
+    Image::new_owned(out, n as u32, n as u32)
 }
 
 /// 12340 -> "12 340", like the score on the overlay.
@@ -86,10 +97,12 @@ pub struct Ticker {
     title: String,
     tooltip: String,
     chests: [bool; 2],
+    /// The cat in our own colors, if we want that.
+    cat: TrayCat,
 }
 
 impl Ticker {
-    pub fn tick(&mut self, app: &AppHandle, sh: &Shared, taps: i32) {
+    pub fn tick(&mut self, app: &AppHandle, sh: &Arc<Shared>, taps: i32) {
         let on = sh.prefs.tray_only();
         if self.on != Some(on) {
             self.on = Some(on);
@@ -124,9 +137,13 @@ impl Ticker {
 
         let Some(tray) = app.tray_by_id("tray") else { return };
         let now = (self.hit.map(|h| h.0), chests != [false; 2]);
-        if now != self.icon {
+        if self.cat.tick(app, sh, on) || now != self.icon {
             self.icon = now;
-            let _ = tray.set_icon_with_as_template(Some(icon(now.0, now.1)), true);
+            // macOS recolors only the plain one
+            let own = self.cat.icon(now.0, now.1);
+            let plain = own.is_none();
+            let i = own.unwrap_or_else(|| icon(now.0, now.1));
+            let _ = tray.set_icon_with_as_template(Some(if cfg!(windows) { square(&i) } else { i }), plain);
         }
         // only macOS shows a title, next to the icon
         if title != self.title {
@@ -154,7 +171,7 @@ mod tests {
         assert_eq!([&idle, &l, &r].map(|i| (paw(i, 11), paw(i, 90))), [(true, true), (false, true), (true, false)]);
         assert!([&idle, &l, &r].iter().all(|i| alpha(i, 11, 70) == 255));
         assert_eq!((alpha(&idle, 121, 10), alpha(&icon(None, true), 121, 10)), (0, 255));
-        let sq = square(idle.rgba(), 131, 82);
+        let sq = square(&idle);
         assert_eq!((sq.width(), sq.height(), sq.rgba().len()), (131, 131, 131 * 131 * 4));
     }
 

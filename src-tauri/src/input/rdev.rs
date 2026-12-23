@@ -13,7 +13,7 @@ pub fn run(sink: InputSink) -> Result<(), ListenError> {
     listen(move |e| match e.event_type {
         EventType::KeyPress(k) => {
             if held.insert(k) {
-                sink.keys(1);
+                sink.taps(1);
             }
             if matches!(k, Key::Alt | Key::AltGr) {
                 sink.alt(true);
@@ -25,7 +25,7 @@ pub fn run(sink: InputSink) -> Result<(), ListenError> {
                 sink.alt(held.contains(&Key::Alt) || held.contains(&Key::AltGr));
             }
         }
-        EventType::ButtonPress(_) => sink.clicks(1),
+        EventType::ButtonPress(_) => sink.taps(1),
         EventType::MouseMove { x, y } => sink.cursor(x, y),
         _ => {}
     })

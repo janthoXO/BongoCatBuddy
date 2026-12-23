@@ -74,6 +74,13 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool, chests: [bool; 2]) ->
         out.push(Entry::Item("emote-chest".into(), "Open emote chest".into(), chests[1]));
     }
     out.extend([Entry::Line, toggle("Tray only", "trayOnly", p.tray_only)]);
+    if p.tray_only {
+        let mut cat = choice("traySkin", json!(p.tray_skin), vec![("Default icon".into(), json!(false)), ("My skin".into(), json!(true))]);
+        if p.tray_skin {
+            cat.extend([Entry::Line, toggle("Hat", "trayHat", p.tray_hat), toggle("Bongos", "trayBongos", p.tray_bongos)]);
+        }
+        out.push(sub("Tray cat", cat));
+    }
     let sizes = [50, 75, 100, 125, 150, 200, 300, 400].map(|s| (format!("{s}%"), json!(f64::from(s) / 100.0)));
     out.push(sub("Size", choice("catScale", json!(p.cat_scale), sizes.into())));
     if screens.len() > 1 {
@@ -89,7 +96,6 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool, chests: [bool; 2]) ->
         toggle("Flip", "flip", p.flip),
         toggle("Lock position", "lockPosition", p.lock_position),
         toggle("Always solid", "alwaysSolid", p.always_solid),
-        check("Count mouse clicks", "ignoreMouse", p.ignore_mouse, !p.ignore_mouse),
         Entry::Line,
         toggle("Wear new items", "autoEquipDrops", p.auto_equip_drops),
         sub("Random outfit", random),
@@ -190,7 +196,7 @@ fn clicked(app: &AppHandle, id: &str) {
 pub fn tray(app: &AppHandle, sh: &Shared) -> tauri::Result<()> {
     let now = current(app, sh);
     TrayIconBuilder::with_id("tray")
-        .icon(tray_only::icon(None, false))
+        .icon(tray_only::start_icon())
         .icon_as_template(true)
         .menu(&build(app, &now)?)
         // left click: the panel; right click: this menu
@@ -327,6 +333,18 @@ mod tests {
             e.iter().filter_map(|e| matches!(e, Entry::Item(id, ..) if id.ends_with("chest")).then(|| matches!(e, Entry::Item(_, _, true)))).collect()
         };
         assert_eq!((chests(true), chests(false)), (vec![true, false], vec![]));
+    }
+
+    #[test]
+    fn tray_cat_only_in_tray_mode() {
+        let p = Prefs { tray_only: true, tray_skin: true, tray_hat: true, ..Default::default() };
+        let e = entries(&p, &[], false, [false; 2]);
+        assert_eq!(checked(&e, "Tray cat"), [r#"Check("set:traySkin:true", "My skin", true)"#, r#"Check("set:trayHat:false", "Hat", true)"#]);
+        // the default icon wears nothing
+        let e = entries(&Prefs { tray_skin: false, ..p.clone() }, &[], false, [false; 2]);
+        assert_eq!(checked(&e, "Tray cat"), [r#"Check("set:traySkin:false", "Default icon", true)"#]);
+        let sub = |e: &Entry| matches!(e, Entry::Sub(l, _) if l == "Tray cat");
+        assert!(!entries(&Prefs { tray_only: false, ..p }, &[], false, [false; 2]).iter().any(sub));
     }
 
     #[test]

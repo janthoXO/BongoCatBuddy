@@ -32,10 +32,11 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `player.rs` - what our player does without any window: lobby member data, rejoin last lobby, random outfit, outfit shared with the game. Runs in the main loop when something changed (`Player::touch`).
 - `tray_only.rs` - tray-only mode: hides the overlay, tray icon taps along (`icon`, `Ticker::tick`).
 - `overlay.rs` - overlay window setup, click-through and hover hit testing (`update_hit`, `set_hit_rects`).
+- `tray_cat.rs` - the tray icon in our own skin, hat and bongos (see Tray only).
 - `menu.rs` - tray icon, native settings menu (`entries`, `clicked`) and menu panel (`show_menu`, `open_menu`, `PANEL_HID`).
 - `window.rs` - what overlay and menu panel share: `over_fullscreen` (macOS only, no-op elsewhere).
 - `opener/` - `open` a link or folder, `reveal` a file. One adapter per system.
-- `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (ignore mouse, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
+- `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (taps, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
@@ -102,6 +103,7 @@ All settings are in the native menu on a right click on the tray icon; a right c
 - Icon: `tray.png` with one paw moved down for 100 ms per tap, left and right in turn, plus a dot when a chest can be opened (token and 1000 taps). Paw and dot positions are constants for that file: new art = new numbers. Set only when it changes.
 - Taps: title next to the icon on macOS, tooltip on Windows. A notice ("Starting Steam…") takes the tooltip.
 - Menu gets Open chest / Open emote chest; the panel then opens on the won item (`show_item`).
+- Tray cat (submenu, only in this mode): the default icon above or our skin (`traySkin`), that one also with hat and bongos (`trayHat`, `trayBongos`). For our skin `tray_cat.rs` draws the icon from the full art, layers as in `CatFigure.tsx`, cut to what the frames use and shrunk to 36 px (18 pt on Retina). In color, so not a template: macOS doesn't fit it to a light or dark bar. Art loads on its own thread when the outfit or these prefs change (skin and hat from the CDN, bongos from the game, also the cat when we wear no skin). Until it is there the icon stays as it was; if any of it fails it is the plain cat, tried again every 5 min.
 - Windows squeezes icons into a square, so there the icon is centered in one (untested).
 
 ## Menu panel

@@ -25,16 +25,9 @@ struct InputSink {
 }
 
 impl InputSink {
-    /// `n` keys pressed. A held key is one press.
-    fn keys(&self, n: u32) {
+    /// `n` keys or mouse buttons pressed. A held key is one press.
+    fn taps(&self, n: u32) {
         self.taps.fetch_add(n, Ordering::Relaxed);
-    }
-
-    /// `n` mouse buttons pressed.
-    fn clicks(&self, n: u32) {
-        if !self.shared.prefs.ignore_mouse() {
-            self.taps.fetch_add(n, Ordering::Relaxed);
-        }
     }
 
     /// The cursor moved, to a global position as the OS counts it: physical px, but points on macOS.

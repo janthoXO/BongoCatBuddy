@@ -14,10 +14,13 @@ export type Prefs = {
   /** held Alt over a cat once, so the hint about it is gone */
   altUsed: boolean;
   flip: boolean;
-  /** mouse clicks don't count as taps */
-  ignoreMouse: boolean;
   /** no overlay: the tray icon is the cat */
   trayOnly: boolean;
+  /** that cat is ours, in our skin; else the default icon */
+  traySkin: boolean;
+  /** ... with our hat, our bongos */
+  trayHat: boolean;
+  trayBongos: boolean;
   /** score only on hover; clicking the score toggles it */
   hideCounter: boolean;
   autoEquipDrops: boolean;

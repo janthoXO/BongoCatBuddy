@@ -24,8 +24,10 @@ pub struct Prefs {
     pub always_solid: bool,
     pub alt_used: bool,
     pub flip: bool,
-    pub ignore_mouse: bool,
     pub tray_only: bool,
+    pub tray_skin: bool,
+    pub tray_hat: bool,
+    pub tray_bongos: bool,
     pub hide_counter: bool,
     pub auto_equip_drops: bool,
     pub random_outfit: u32,
@@ -72,8 +74,10 @@ impl Default for Prefs {
             always_solid: false,
             alt_used: false,
             flip: false,
-            ignore_mouse: false,
             tray_only: false,
+            tray_skin: false,
+            tray_hat: false,
+            tray_bongos: false,
             hide_counter: false,
             auto_equip_drops: false,
             random_outfit: 0,
@@ -140,10 +144,6 @@ pub struct Store(Mutex<Option<Prefs>>);
 impl Store {
     pub fn get(&self) -> Option<Prefs> {
         self.0.lock().unwrap().clone()
-    }
-
-    pub fn ignore_mouse(&self) -> bool {
-        self.0.lock().unwrap().as_ref().is_some_and(|p| p.ignore_mouse)
     }
 
     pub fn tray_only(&self) -> bool {

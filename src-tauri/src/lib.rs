@@ -11,6 +11,7 @@ mod opener;
 mod overlay;
 mod player;
 mod prefs;
+mod tray_cat;
 mod tray_only;
 mod window;
 
@@ -67,6 +68,11 @@ fn get_notice(state: Sh) -> Option<String> {
 
 const CDN: &str = "https://pub-d6170922fa31462fa15463d240b18424.r2.dev/";
 
+fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    let mut res = ureq::get(url).call().map_err(|e| e.to_string())?;
+    res.body_mut().read_to_vec().map_err(|e| e.to_string())
+}
+
 /// Bytes of a sprite on the game's item CDN (no CORS there, so the overlay can't read its
 /// pixels itself). Only that CDN: the page can't use this to fetch anything else.
 #[tauri::command]
@@ -74,13 +80,8 @@ async fn fetch_art(url: String) -> Result<tauri::ipc::Response, String> {
     if !url.starts_with(CDN) {
         return Err("not a CDN url".into());
     }
-    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
-        let mut res = ureq::get(&url).call().map_err(|e| e.to_string())?;
-        res.body_mut().read_to_vec().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map(tauri::ipc::Response::new)
+    let bytes = tauri::async_runtime::spawn_blocking(move || fetch(&url)).await.map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 /// Shows (or with None clears) the overlay's notice.
