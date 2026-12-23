@@ -119,10 +119,10 @@ export function useItems() {
   }, [defs, owned]);
 }
 
-const FOCUS = "focus-item";
-/** Tries `item` on, on our cat on the overlay, until called with null. Nothing is saved, other players don't see it. */
-export const tryOn = (item: Item | null) => void emitTo("main", "try-on", item).catch(() => {});
+/** Tries `items` on, on our cat on the overlay, until called with none. Nothing is saved, other players don't see it. */
+export const tryOn = (...items: Item[]) => void emitTo("main", "try-on", items).catch(() => {});
 
+const FOCUS = "focus-item";
 /** Opens the menu on the Wardrobe tab with item `id` selected. The menu window may not exist yet, so the id also waits in localStorage. */
 export function showItem(id: number) {
   try {

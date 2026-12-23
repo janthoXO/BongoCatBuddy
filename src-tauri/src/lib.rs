@@ -187,7 +187,7 @@ pub fn run() {
             economy::get_inventory,
             prefs::get_prefs,
             prefs::set_prefs,
-            player::shuffle_outfit,
+            player::roll_outfit,
             item_art,
             overlay::set_hit_rects,
             fetch_art,

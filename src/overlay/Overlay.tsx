@@ -244,14 +244,16 @@ export default function Overlay() {
     const it = id === undefined ? undefined : catalog?.get(id);
     return it && it.qty > 0 ? it : undefined;
   };
-  // the item pointed at in the menu: our cat wears it that long (see `tryOn`)
-  const [trying, setTrying] = useState<Item | null>(null);
+  // the items pointed at in the menu: our cat wears them that long (see `tryOn`)
+  const [trying, setTrying] = useState<Item[]>([]);
   useEffect(() => {
-    const un = listen<Item | null>("try-on", (e) => setTrying(e.payload));
+    const un = listen<Item[] | null>("try-on", (e) => setTrying(e.payload ?? []));
     return () => void un.then((f) => f());
   }, []);
-  const worn = (slot: Cosmetic) =>
-    trying?.slot !== slot ? owned(prefs.equipped[slot]) : trying.id === NONE ? undefined : trying;
+  const worn = (slot: Cosmetic) => {
+    const it = trying.find((i) => i.slot === slot);
+    return !it ? owned(prefs.equipped[slot]) : it.id === NONE ? undefined : it;
+  };
   const skin = worn("skin");
   const hatItem = worn("hat");
   const bongos = worn("bongos");
@@ -860,9 +862,9 @@ export default function Overlay() {
           />
         ))}
 
-        {trying && !isCosmetic(trying.slot) && (
-          <EmoteParticle key={trying.id} item={trying} left={L.w / 2 - 32} top={headY - 72} still />
-        )}
+        {trying.filter((i) => !isCosmetic(i.slot)).map((i) => (
+          <EmoteParticle key={i.id} item={i} left={L.w / 2 - 32} top={headY - 72} still />
+        ))}
         {particles.map((p) => (
           <EmoteParticle key={p.k} item={p.item} left={L.w / 2 - 32} top={headY - 32} />
         ))}

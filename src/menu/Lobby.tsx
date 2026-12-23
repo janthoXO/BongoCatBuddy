@@ -68,9 +68,12 @@ function useRun() {
   return [busy, run] as const;
 }
 
+const LOBBIES = 5; // public lobbies shown at first, and added by "Show more"
+
 function PublicLobbies({ busy, run }: { busy: boolean; run: ReturnType<typeof useRun>[1] }) {
   const [list, setList] = useState<ListedLobby[] | null>(null);
   const [more, setMore] = useState(false);
+  const [shown, setShown] = useState(LOBBIES);
   const [loading, setLoading] = useState(false);
   // Steam has no offset: the next page skips every lobby name we already have (unnamed ones can repeat, so dedupe by id)
   const load = useCallback((have: ListedLobby[]) => {
@@ -90,7 +93,7 @@ function PublicLobbies({ busy, run }: { busy: boolean; run: ReturnType<typeof us
   useEffect(() => load([]), [load]);
 
   return (
-    <Card title="Public lobbies" action={<Refresh onClick={() => load([])} loading={loading} />}>
+    <Card title="Public lobbies" action={<Refresh onClick={() => (setShown(LOBBIES), load([]))} loading={loading} />}>
       {list?.length === 0 ? (
         <Empty className="p-4">
           <EmptyHeader>
@@ -99,7 +102,7 @@ function PublicLobbies({ busy, run }: { busy: boolean; run: ReturnType<typeof us
           </EmptyHeader>
         </Empty>
       ) : (
-        list?.map((l) => (
+        list?.slice(0, shown).map((l) => (
           <div key={l.id} className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate font-medium">{l.name || "Unnamed lobby"}</span>
             <Badge variant="secondary" className="tabular-nums">
@@ -112,10 +115,17 @@ function PublicLobbies({ busy, run }: { busy: boolean; run: ReturnType<typeof us
         ))
       )}
       {!list && <Spinner className="mx-auto" />}
-      {more && (
-        <Button variant="outline" disabled={loading} onClick={() => load(list ?? [])}>
+      {list && (more || list.length > shown) && (
+        <Button
+          variant="outline"
+          disabled={loading}
+          onClick={() => {
+            setShown(shown + LOBBIES);
+            if (more && list.length < shown + LOBBIES) load(list);
+          }}
+        >
           {loading && <Spinner />}
-          Load more
+          Show more
         </Button>
       )}
     </Card>

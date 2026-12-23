@@ -27,6 +27,11 @@ pub fn read(key: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// Everything stored, one "name type value" a line.
+pub fn dump() -> Option<String> {
+    reg(&["query", REG]).ok()
+}
+
 pub fn write(key: &str, value: &str) -> Result<(), String> {
     let name = format!("{key}_h{}", hash(key));
     let hex: String = value.bytes().chain([0]).map(|b| format!("{b:02X}")).collect();

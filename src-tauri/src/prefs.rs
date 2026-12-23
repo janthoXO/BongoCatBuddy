@@ -48,6 +48,7 @@ pub struct Prefs {
     pub game_outfit: Option<Vec<Def>>,
     pub emotes: Vec<Def>,
     pub favorites: Vec<Def>,
+    pub game_favorites: Vec<Def>,
     pub hidden: Vec<Def>,
 }
 
@@ -94,6 +95,7 @@ impl Default for Prefs {
             game_outfit: None,
             emotes: vec![],
             favorites: vec![],
+            game_favorites: vec![],
             hidden: vec![],
         }
     }

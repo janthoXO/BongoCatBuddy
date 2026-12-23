@@ -38,7 +38,7 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
-- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit (see Steam). `read` / `write`, one adapter per system.
+- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit and its favorites (see Steam). `read` / `write` / `dump`, one adapter per system.
 - `devdriver.rs` - debug-only remote control.
 
 One module per feature. Only when a feature has several real implementations it becomes a folder: `mod.rs` = port and shared code, plus one adapter per system (`macos.rs`, `windows.rs`, `other.rs`) or per kind (`input/`). No files for no-ops.
@@ -46,7 +46,7 @@ One module per feature. Only when a feature has several real implementations it 
 `src/`
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
 - `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`, `Effects.tsx` (rockets, snowballs). Transparent cat window.
-- `menu/` - `Menu.tsx`: two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Duplicates button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
+- `menu/` - `Menu.tsx`: two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Craft button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
 - `lib/` - `prefs.ts` (this window's copy of the prefs, `usePrefs`), `lobby.ts` (protocol, channels), `items.ts`, `score.ts` (our score, `useScore`).
 - `components/` - `CatFigure.tsx`, `EmoteParticle.tsx`, `ui/` (shadcn).
 
@@ -74,6 +74,7 @@ Inventory: one slot each for hat, skin, bongos (`COSMETICS` in `items.ts`). Hats
 - `tauri.conf.json` bundles it into macOS app: `Contents/MacOS/libsteam_api.dylib`.
 - `tauri.windows.conf.json` bundles `steam_api64.dll` next to the exe.
 - Outfit shared with the game: its Unity PlayerPrefs `EQUIPPED_ITEMS_3`, JSON list of equipped item ids (hat, skin, bongos; slot comes from the item, old saves repeat ids or hold -1). macOS via `defaults` (domain `com.Irox-Games.BongoCat`, never the plist file, cfprefsd caches). Windows `HKCU\Software\Irox Games\BongoCat`, value `EQUIPPED_ITEMS_3_h<djb2-xor hash>`, REG_BINARY UTF-8 + 0, via `reg.exe` (untested). Only when Steam says the game is installed, checked each start. Start: game's value changed since last sync (`gameOutfit` pref) = worn in game meanwhile, we take it; else game gets ours. Game and Buddy can't run at once (see Joining from Steam), so no live conflict.
+- Favorites come from the game too, one way: it keeps an int `Favorite_<item id>` per favorite, no key = none. At start we take what was marked or unmarked there since we last looked (`gameFavorites` pref). Ours never go to the game.
 - Main loop pumps Steam callbacks and lobby tick. Stats uploaded about once a minute like the game.
 
 ## Logs
@@ -95,7 +96,7 @@ All settings are in the native menu on a right click on the tray icon; a right c
 
 ## Menu panel
 
-Hovering a tile tries the item on, on our cat on the overlay (emotes show their art above its head): the `try-on` event with the item, null = over. Never saved, so other players don't see it. The panel losing focus ends it too (from Rust, since a hidden page gets no pointer leave). A click wears it, a right click has Favorite / Hide.
+Hovering a tile tries the item on, on our cat on the overlay (emotes show their art above its head): the `try-on` event with the items, none = over. The dice does the same with a random outfit from Rust (`roll_outfit`): a click wears the one shown, the next click another. Never saved, so other players don't see it. The panel losing focus ends it too (from Rust, since a hidden page gets no pointer leave). A click wears it, a right click has Favorite / Hide.
 
 `show_menu` in `menu.rs`. Left click on tray icon toggles the panel, hung below the icon (above it when the tray sits in the bottom half, like Windows taskbar). The menu button on a cat (`open_menu`) opens it too. Hides on blur and on Escape. A tray click blurs the open panel first, so a click within 300 ms of that blur does not reopen it (`PANEL_HID`).
 

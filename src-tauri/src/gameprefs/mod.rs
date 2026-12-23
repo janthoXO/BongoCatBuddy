@@ -1,10 +1,12 @@
 //! Reads and writes the real game's Unity PlayerPrefs `EQUIPPED_ITEMS_3`, so
-//! our client and the game share the equipped outfit.
+//! our client and the game share the equipped outfit. Also reads its favorites: a key
+//! `Favorite_<item id>` each, there or not.
 //!
 //! The value is a JSON array of the equipped item ids (hat, skin, bongos, any order;
 //! the game reads each one's slot from its item). Old saves repeat ids, or hold -1.
 //!
-//! Unity stores them differently per system: each has one file with `read(key)` and `write(key, value)`.
+//! Unity stores them differently per system: each has one file with `read(key)`, `write(key, value)` and
+//! `dump()` (all of them as text, a line each).
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
@@ -25,6 +27,22 @@ pub fn set_outfit(ids: &[Def]) -> Result<(), String> {
     os::write(KEY, &serde_json::to_string(ids).unwrap())
 }
 
+/// The items marked as favorite in the game, sorted. None when its prefs can't be read.
+pub fn favorites() -> Option<Vec<Def>> {
+    Some(parse_favorites(&os::dump()?))
+}
+
+/// macOS: `"Favorite_12" = 1;` (quotes only when needed), Windows: `Favorite_12_h<hash>  REG_DWORD  0x1`.
+fn parse_favorites(dump: &str) -> Vec<Def> {
+    let mut ids: Vec<Def> = dump
+        .lines()
+        .filter_map(|l| l.trim_start().trim_start_matches('"').strip_prefix("Favorite_"))
+        .filter_map(|l| l.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+        .collect();
+    ids.sort();
+    ids
+}
+
 fn parse(s: &str) -> Option<Vec<Def>> {
     serde_json::from_str(s.trim()).ok()
 }
@@ -43,6 +61,14 @@ mod tests {
     fn parse_and_format() {
         assert_eq!(parse("[267,416,267,416]\n"), Some(vec![267, 416, 267, 416]));
         assert_eq!(parse("nope"), None);
+    }
+
+    #[test]
+    fn favorites_from_both_systems() {
+        let mac = "{\n    \"EQUIPPED_ITEMS_3\" = \"[1]\";\n    \"Favorite_926\" = 1;\n    Favorite_12 = 1;\n    \"Hidden_7\" = 1;\n}";
+        assert_eq!(parse_favorites(mac), [12, 926]);
+        let win = "HKEY_CURRENT_USER\\Software\r\n    Favorite_30_h123456    REG_DWORD    0x1\r\n    Hidden_7_h1    REG_DWORD    0x1\r\n";
+        assert_eq!(parse_favorites(win), [30]);
     }
 
     #[test]

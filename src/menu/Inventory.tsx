@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { BanIcon, CheckIcon, CopyIcon, DicesIcon, EyeIcon, EyeOffIcon, ListFilterIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
+import { BanIcon, CheckIcon, DicesIcon, EyeIcon, EyeOffIcon, HammerIcon, ListFilterIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NONE, QUALITIES, craftable, isCosmetic, tryOn, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
-import { MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
+import { MAX_WHEEL_EMOTES, usePrefs, type Prefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
 import { ItemIcon, QualityDot, tint } from "./ItemIcon";
 
@@ -114,19 +114,43 @@ export function Inventory({ focus, onCraft }: {
     isCosmetic(i.slot)
       ? i.id === NONE ? !worn(i.slot) : prefs.equipped[i.slot] === i.id
       : prefs.emotes.includes(i.id);
-  useEffect(() => () => tryOn(null), []);
+  useEffect(() => () => tryOn(), []);
 
   /** Equip/unequip or add/remove from the wheel. */
   function primary(item: Item) {
     setMarked(null);
     // taken off: show that, not the item still pointed at
-    tryOn(isEquipped(item) ? null : item);
+    tryOn(...(isEquipped(item) ? [] : [item]));
     if (isCosmetic(item.slot)) {
       const { [item.slot]: _, ...rest } = prefs.equipped;
       update({ equipped: isEquipped(item) || item.id === NONE ? rest : { ...prefs.equipped, [item.slot]: item.id } });
     } else if (item.slot === "emote" || item.slot === "consumable") {
       if (!isEquipped(item) && prefs.emotes.length >= MAX_WHEEL_EMOTES) return void toast(`The emote wheel is full (${MAX_WHEEL_EMOTES})`);
       update({ emotes: toggle(prefs.emotes, item.id) });
+    }
+  }
+
+  // the random outfit tried on while pointing at the dice; a click wears that one, the next click another
+  const rolled = useRef<Promise<Prefs["equipped"]> | null>(null);
+  const roll = () => invoke<Prefs["equipped"]>("roll_outfit");
+  const itemsOf = (o: Prefs["equipped"]) => Object.values(o).flatMap((id) => catalog?.get(id) ?? []);
+  function tryRandom() {
+    const r = (rolled.current = roll());
+    r.then((o) => rolled.current === r && tryOn(...itemsOf(o))).catch(() => {});
+  }
+  function endRandom() {
+    rolled.current = null;
+    tryOn();
+  }
+  async function wearRandom() {
+    const r = rolled.current ?? roll();
+    rolled.current = null;
+    try {
+      const equipped = await r;
+      update({ equipped });
+      tryOn(); // worn now; what was tried on would hide the next one
+    } catch (e) {
+      toast.error(String(e));
     }
   }
 
@@ -178,7 +202,11 @@ export function Inventory({ focus, onCraft }: {
                 <Button
                   variant="ghost"
                   disabled={!catalog}
-                  onClick={() => void invoke("shuffle_outfit").catch(() => {})}
+                  onPointerEnter={tryRandom}
+                  onPointerLeave={endRandom}
+                  onFocus={(e) => e.currentTarget.matches(":focus-visible") && tryRandom()}
+                  onBlur={endRandom}
+                  onClick={() => void wearRandom()}
                   aria-label="Random outfit"
                   className="size-9 rounded-lg bg-card"
                 />
@@ -209,7 +237,7 @@ export function Inventory({ focus, onCraft }: {
           onValueChange={(v) => {
             if (!v[0]) return;
             setCategory(v[0] as Category);
-            tryOn(null);
+            tryOn();
           }}
           className="w-full rounded-lg bg-muted p-0.5"
         >
@@ -246,8 +274,8 @@ export function Inventory({ focus, onCraft }: {
           <ContextMenu>
             <ContextMenuTrigger
               className="grid grid-cols-[repeat(auto-fill,64px)] justify-between gap-2.5 p-1.5 pr-3"
-              onPointerLeave={() => tryOn(null)}
-              onBlur={() => tryOn(null)}
+              onPointerLeave={() => tryOn()}
+              onBlur={() => tryOn()}
               onContextMenu={(e) => {
                 const id = Number((e.target as Element).closest<HTMLElement>("[data-item]")?.dataset.item ?? NONE);
                 if (id !== NONE) return setMenuFor(items.find((i) => i.id === id) ?? null);
@@ -316,8 +344,8 @@ export function Inventory({ focus, onCraft }: {
       </ScrollArea>
       {recipe && (
         <Button variant="secondary" size="sm" className="self-end" onClick={() => onCraft(recipe)}>
-          <CopyIcon />
-          Duplicates
+          <HammerIcon />
+          Craft
         </Button>
       )}
     </div>

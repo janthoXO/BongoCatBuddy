@@ -59,6 +59,8 @@ export type Prefs = {
   /** emote/consumable ids shown in the emote wheel */
   emotes: number[];
   favorites: number[];
+  /** the game's own favorites when we last looked */
+  gameFavorites: number[];
   hidden: number[];
 };
 
