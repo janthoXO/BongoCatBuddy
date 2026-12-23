@@ -41,8 +41,10 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (taps, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
+- `pawpass.rs` - seasonal PawPass progress and the item total, by the game's own rules (see Steam).
+- `unity.rs` - reads objects out of the game's Unity files, for `art.rs` and `pawpass.rs`.
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.
-- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit, emote wheel, presets and favorites (see Steam). `read` / `write` / `write_flag` / `dump`, one adapter per system.
+- `gameprefs/` - the game's own Unity PlayerPrefs, for the shared outfit, emote wheel, presets, favorites and hidden items (see Steam). `read` / `write` / `write_flag` / `dump`, one adapter per system.
 - `devdriver.rs` - debug-only remote control.
 
 One module per feature. Only when a feature has several real implementations it becomes a folder: `mod.rs` = port and shared code, plus one adapter per system (`macos.rs`, `windows.rs`, `other.rs`) or per kind (`input/`). No files for no-ops.
@@ -79,7 +81,8 @@ Inventory: one slot each for hat, skin, bongos (`COSMETICS` in `items.ts`). Hats
 - `tauri.windows.conf.json` bundles `steam_api64.dll` next to the exe.
 - Outfit shared with the game: its Unity PlayerPrefs `EQUIPPED_ITEMS_3`, JSON list of equipped item ids (hat, skin, bongos; slot comes from the item, old saves repeat ids or hold -1). macOS via `defaults` (domain `com.Irox-Games.BongoCat`, never the plist file, cfprefsd caches). Windows `HKCU\Software\Irox Games\BongoCat`, value `EQUIPPED_ITEMS_3_h<djb2-xor hash>`, REG_BINARY UTF-8 + 0, via `reg.exe` (untested). Only when Steam says the game is installed, checked each start. Start: game's value changed since last sync (`gameOutfit` pref) = worn in game meanwhile, we take it; else game gets ours. Game and Buddy can't run at once (see Joining from Steam), so no live conflict.
 - Emote wheel: same, `EQUIPPED_EMOTES_3`, JSON list of ids, order counts (`gameEmotes` pref). An empty wheel in the game before the first sync doesn't clear ours.
-- Favorites, both ways: the game keeps an int `Favorite_<item id>` per favorite, no key = none. At start we take what was marked or unmarked there since we last synced (`gameFavorites` pref), after that ours go there (`give` in `player.rs`).
+- Favorites and hidden items, both ways: the game keeps an int `Favorite_<item id>` / `Hidden_<item id>` each, no key = none. At start we take what was marked or unmarked there since we last synced (`gameFavorites`, `gameHidden` prefs), after that ours go there (`give` in `player.rs`).
+- PawPass: taps also raise `PP_PR_<season>` of the active pass, if we joined it (own its free or premium key) and never past its total. Season dates, keys and totals and the item flags behind `TotalItems` are read at startup from the installed game (`pawpass.rs`), so a new season needs no update here. If that fails, a line in the log and neither is counted. `PP_PR_2609` is never written while it is 0, since the game moves old progress there only then. `PP_ACTIVE` is only read.
 - If outfit or wheel can't be read, nothing of these is written in that run.
 - Outfit presets: PlayerPrefs `PRESETS` + Steam Cloud `presets.json`, both `[{"SkinItemId","HatItemId","BongosItemId"}]`, none = -1 / -1 / 0. The game merges both on start, so a change goes to both. Not readable = error, nothing written. `presets` pref = our copy to show. A second computer can bring a deleted one back from its local copy, like in the game.
 - Main loop pumps Steam callbacks and lobby tick. Stats uploaded about once a minute like the game.

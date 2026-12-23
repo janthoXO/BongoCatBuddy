@@ -10,11 +10,13 @@ mod menu;
 mod offline;
 mod opener;
 mod overlay;
+mod pawpass;
 mod player;
 mod prefs;
 mod presets;
 mod tray_cat;
 mod tray_only;
+mod unity;
 mod window;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +48,8 @@ struct Shared {
     /// and nothing that needs Steam may run.
     online: AtomicBool,
     offline: offline::Offline,
+    /// Set once Steam is up, if the installed game could be read.
+    pawpass: OnceLock<pawpass::Game>,
     economy: economy::Economy,
     lobby: lobby::Lobby,
     overlay: overlay::Overlay,
@@ -178,6 +182,10 @@ fn connect_steam(app: &AppHandle, sh: &Shared) {
         let _ = sh.art.set(art);
     }
     let _ = sh.steam.set(client);
+    match pawpass::load(&install) {
+        Ok(g) => drop(sh.pawpass.set(g)),
+        Err(e) => log::warn!("no PawPass progress, the game can't be read: {e}"),
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

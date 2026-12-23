@@ -43,8 +43,8 @@ pub struct Ticker {
     started: bool,
     /// The random outfit interval (minutes) and when it began.
     random: (u32, Option<Instant>),
-    /// What was last given to the game (outfit, emotes, favorites); what it refused is not tried again.
-    given: Option<[Vec<Def>; 3]>,
+    /// What was last given to the game (outfit, emotes, favorites, hidden); what it refused is not tried again.
+    given: Option<[Vec<Def>; 4]>,
     /// The outfit whose art is on disk.
     kept: Outfit,
 }
@@ -86,7 +86,7 @@ impl Ticker {
             let (app, sh, worn) = (app.clone(), sh.clone(), p.equipped.clone());
             thread::spawn(move || keep_art(&app, &sh, &worn));
         }
-        let ours = [worn_ids(&p.equipped), p.emotes.clone(), p.favorites.clone()];
+        let ours = [worn_ids(&p.equipped), p.emotes.clone(), p.favorites.clone(), p.hidden.clone()];
         if sh.player.game_synced.load(Ordering::Relaxed) && self.given.as_ref() != Some(&ours) {
             self.given = Some(ours);
             let (app, sh) = (app.clone(), sh.clone());
@@ -132,22 +132,24 @@ fn give_changes(app: &AppHandle, sh: &Shared, p: &Prefs) -> Result<(), String> {
         gameprefs::set_emotes(&p.emotes)?;
         prefs::update(app, sh, |now| now.game_emotes = Some(p.emotes.clone()));
     }
-    for (id, on) in favorite_changes(p) {
-        gameprefs::set_favorite(id, on)?;
-        prefs::update(app, sh, |p| {
-            p.game_favorites.retain(|f| *f != id);
-            if on {
-                p.game_favorites.push(id);
-                p.game_favorites.sort();
-            }
-        });
+    for (prefix, ours, game) in [(gameprefs::FAVORITE, &p.favorites, &p.game_favorites), (gameprefs::HIDDEN, &p.hidden, &p.game_hidden)] {
+        for (id, on) in mark_changes(ours, game) {
+            gameprefs::set_mark(prefix, id, on)?;
+            prefs::update(app, sh, |p| {
+                let game = if prefix == gameprefs::FAVORITE { &mut p.game_favorites } else { &mut p.game_hidden };
+                game.retain(|f| *f != id);
+                if on {
+                    game.push(id);
+                    game.sort();
+                }
+            });
+        }
     }
     Ok(())
 }
 
-/// Favorites to mark (true) or unmark in the game.
-fn favorite_changes(p: &Prefs) -> Vec<(Def, bool)> {
-    let (ours, game) = (&p.favorites, &p.game_favorites);
+/// Favorites or hidden items to mark (true) or unmark in the game.
+fn mark_changes(ours: &[Def], game: &[Def]) -> Vec<(Def, bool)> {
     let marked = ours.iter().filter(|id| !game.contains(id)).map(|id| (*id, true));
     marked.chain(game.iter().filter(|id| !ours.contains(id)).map(|id| (*id, false))).collect()
 }
@@ -181,12 +183,15 @@ fn start(app: &AppHandle, sh: &Arc<Shared>, p: &Prefs) {
     });
 }
 
-/// The game keeps outfit, emote wheel and favorites in its own prefs; we share them. Takes the game's
+/// The game keeps outfit, emote wheel, favorites and hidden items in its own prefs; we share them. Takes the game's
 /// where it changed since we last synced (used meanwhile), else it gets ours (see `give`).
 fn take(app: &AppHandle, sh: &Shared) -> Result<(), String> {
     let (outfit, emotes) = (gameprefs::outfit()?, gameprefs::emotes()?);
-    if let Some(ids) = gameprefs::favorites() {
-        prefs::update(app, sh, |p| take_favorites(p, ids));
+    if let Some([favorites, hidden]) = gameprefs::marks() {
+        prefs::update(app, sh, |p| {
+            take_marks(&mut p.favorites, &mut p.game_favorites, favorites);
+            take_marks(&mut p.hidden, &mut p.game_hidden, hidden);
+        });
     }
     if let Some(mut ids) = outfit {
         ids.sort();
@@ -214,15 +219,14 @@ fn take_emotes(p: &mut Prefs, game: Vec<Def>) {
 }
 
 /// Follows what was marked or unmarked in the game since we last synced; what changed here stays.
-fn take_favorites(p: &mut Prefs, game: Vec<Def>) {
-    let seen = std::mem::take(&mut p.game_favorites);
-    p.favorites.retain(|id| game.contains(id) || !seen.contains(id));
+fn take_marks(ours: &mut Vec<Def>, seen: &mut Vec<Def>, game: Vec<Def>) {
+    ours.retain(|id| game.contains(id) || !seen.contains(id));
     for id in &game {
-        if !seen.contains(id) && !p.favorites.contains(id) {
-            p.favorites.push(*id);
+        if !seen.contains(id) && !ours.contains(id) {
+            ours.push(*id);
         }
     }
-    p.game_favorites = game;
+    *seen = game;
 }
 
 /// These items by slot, those that can be worn.
@@ -338,19 +342,19 @@ mod tests {
     }
 
     #[test]
-    fn favorites_follow_the_game() {
-        let mut p = Prefs { favorites: vec![1], ..Default::default() };
-        take_favorites(&mut p, vec![2, 3]);
-        assert_eq!(p.favorites, [1, 2, 3]);
-        p.favorites = vec![1, 3]; // 2 unmarked here
-        take_favorites(&mut p, vec![2, 4]); // 3 unmarked and 4 marked in the game
-        assert_eq!((p.favorites, p.game_favorites), (vec![1, 4], vec![2, 4]));
+    fn marks_follow_the_game() {
+        let (mut ours, mut seen) = (vec![1], vec![]);
+        take_marks(&mut ours, &mut seen, vec![2, 3]);
+        assert_eq!(ours, [1, 2, 3]);
+        ours = vec![1, 3]; // 2 unmarked here
+        take_marks(&mut ours, &mut seen, vec![2, 4]); // 3 unmarked and 4 marked in the game
+        assert_eq!((ours, seen), (vec![1, 4], vec![2, 4]));
     }
 
     #[test]
-    fn favorites_go_to_the_game() {
-        let p = Prefs { favorites: vec![5, 1], game_favorites: vec![1, 2], ..Default::default() };
-        assert_eq!(favorite_changes(&p), [(5, true), (2, false)]);
+    fn marks_go_to_the_game() {
+        assert_eq!(mark_changes(&[5, 1], &[1, 2]), [(5, true), (2, false)]);
+        assert_eq!(mark_changes(&[7], &[]), [(7, true)]); // hidden here, not yet there
     }
 
     #[test]

@@ -21,6 +21,11 @@ fn run(args: &[&str]) -> Result<(), String> {
 pub fn read(key: &str) -> Result<Option<String>, String> {
     let name = format!("{key}_h{}", hash(key));
     let Some(out) = reg(&["query", REG, "/v", &name])? else { return Ok(None) };
+    // an int, shown as hex
+    if let Some(l) = out.lines().find(|l| l.contains("REG_DWORD")) {
+        let int = l.split_whitespace().last().and_then(|v| u32::from_str_radix(v.strip_prefix("0x")?, 16).ok());
+        return int.map(|v| Some((v as i32).to_string())).ok_or_else(|| format!("{name}: not readable"));
+    }
     let bytes = out.lines().find(|l| l.contains("REG_BINARY")).and_then(|l| {
         let hex = l.split_whitespace().last()?;
         (0..hex.len() / 2).map(|i| u8::from_str_radix(hex.get(i * 2..i * 2 + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()

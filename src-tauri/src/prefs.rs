@@ -56,6 +56,7 @@ pub struct Prefs {
     pub favorites: Vec<Def>,
     pub game_favorites: Vec<Def>,
     pub hidden: Vec<Def>,
+    pub game_hidden: Vec<Def>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -108,6 +109,7 @@ impl Default for Prefs {
             favorites: vec![],
             game_favorites: vec![],
             hidden: vec![],
+            game_hidden: vec![],
         }
     }
 }

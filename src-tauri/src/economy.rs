@@ -253,9 +253,6 @@ fn unpack(app: &AppHandle, sh: &Shared, kind: Kind, gift: bool) -> Result<Vec<Wo
     if !gift {
         spend(app, sh, CHEST_PRICE);
     }
-    for _ in &won {
-        bump_stat(sh, "TotalItems");
-    }
     Ok(won)
 }
 
@@ -488,6 +485,9 @@ pub fn register(client: &Client, app: &AppHandle) -> CallbackHandle {
 pub struct Ticker {
     /// Taps not in the stats yet.
     pub pending: i32,
+    /// Taps not in the PawPass yet: it waits for the inventory. Its active season, once known.
+    pass_pending: i32,
+    pass_active: Option<i32>,
     last_store: Instant,
     last_load: Option<Instant>,
     // None = never ran, so everything fires right after start.
@@ -498,7 +498,16 @@ pub struct Ticker {
 
 impl Ticker {
     pub fn new() -> Self {
-        Self { pending: 0, last_store: Instant::now(), last_load: None, last_drop: None, last_promo: None, last_manual: None }
+        Self {
+            pending: 0,
+            pass_pending: 0,
+            pass_active: None,
+            last_store: Instant::now(),
+            last_load: None,
+            last_drop: None,
+            last_promo: None,
+            last_manual: None,
+        }
     }
 
     /// Without Steam: its taps wait on disk.
@@ -530,6 +539,20 @@ impl Ticker {
             thread::spawn(move || refresh(&app, &sh));
         }
 
+        if let Some(game) = sh.pawpass.get()
+            && let Some(stacks) = sh.economy.stacks.lock().unwrap().as_deref()
+        {
+            if self.pass_pending > 0 {
+                let active = self.pass_active.get_or_insert(game.active);
+                game.add_taps(client, stacks, active, std::mem::take(&mut self.pass_pending));
+            }
+            if self.last_store.elapsed() >= STORE_EVERY
+                && let Some(n) = game.total_items(stacks)
+            {
+                raise_stat(client, "TotalItems", n);
+            }
+        }
+
         // Stats arrive shortly after init; taps made before that wait like without Steam. After
         // that Steam takes them, also in its own offline mode.
         let mut stats = sh.economy.stats.lock().unwrap();
@@ -558,6 +581,7 @@ impl Ticker {
         if changed {
             s.tap = s.tap.saturating_add(self.pending).min(MAX_STAT);
             s.beat = s.beat.saturating_add(self.pending).min(MAX_STAT);
+            self.pass_pending = self.pass_pending.saturating_add(self.pending);
             self.pending = 0;
             let _ = us.set_stat_i32("BongoTap", s.tap);
             let _ = us.set_stat_i32("BongoBeat", s.beat);

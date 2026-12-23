@@ -74,6 +74,8 @@ export type Prefs = {
   /** the game's own favorites when we last synced (they sync both ways) */
   gameFavorites: number[];
   hidden: number[];
+  /** the game's own hidden items when we last synced (they sync both ways) */
+  gameHidden: number[];
 };
 
 /** how the UI names the key that makes cats solid */
