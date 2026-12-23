@@ -213,7 +213,7 @@ export function Tag({
           style={{ width: size?.w ?? 0, height: h, marginTop: Math.max(0, (24 - h) / 2), borderRadius: Math.min(12, h / 2) }}
         >
           {leaving && (
-            <div key={leaving.k} className={`${layer} tag-out`} style={{ maxWidth: widest }}>
+            <div key={leaving.k} inert className={`${layer} tag-out`} style={{ maxWidth: widest }}>
               {leaving.node}
             </div>
           )}
