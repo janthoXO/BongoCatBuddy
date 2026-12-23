@@ -39,6 +39,7 @@ struct Shared {
     economy: economy::Economy,
     lobby: lobby::Lobby,
     overlay: overlay::Overlay,
+    menu: menu::SettingsMenu,
     player: player::Player,
     prefs: prefs::Store,
 }
@@ -93,8 +94,7 @@ fn notify(app: &AppHandle, shared: &Shared, msg: Option<String>) {
 const STARTING: &str = "Starting Steam…";
 
 /// Shows the log file in Finder / Explorer, so users can attach it to a bug report.
-#[tauri::command]
-fn open_logs(app: AppHandle) -> Result<(), String> {
+fn open_logs(app: &AppHandle) -> Result<(), String> {
     let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
     opener::reveal(&dir.join(format!("{}.log", app.package_info().name))).map_err(|e| e.to_string())
 }
@@ -138,7 +138,7 @@ fn connect_steam(app: &AppHandle, sh: &Shared) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Log file in the OS log folder (Settings > Show log file), also printed to stdout.
+    // Log file in the OS log folder (tray menu > Show log file), also printed to stdout.
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         log::error!("{p}");
@@ -167,7 +167,7 @@ pub fn run() {
             let (h, sh) = (handle.clone(), shared.clone());
             thread::spawn(move || connect_steam(&h, &sh));
 
-            menu::tray(&handle)?;
+            menu::tray(&handle, &shared)?;
             if let Some(w) = app.get_webview_window("main") {
                 overlay::setup(&w, &shared)?;
             }
@@ -187,16 +187,16 @@ pub fn run() {
             economy::get_inventory,
             prefs::get_prefs,
             prefs::set_prefs,
-            player::shuffle_outfit,
+            player::roll_outfit,
             item_art,
             overlay::set_hit_rects,
             fetch_art,
             menu::open_menu,
+            menu::open_settings,
             economy::open_chest,
             economy::craft,
             economy::use_emote,
             economy::gift_chest,
-            open_logs,
             lobby::get_lobby,
             lobby::lobby_create,
             lobby::lobby_join,
@@ -236,6 +236,7 @@ fn main_loop(app: AppHandle, sh: Arc<Shared>, taps: Arc<AtomicU32>) {
             let _ = app.emit("tap", n);
             economy.pending = economy.pending.saturating_add(n);
         }
+        menu::tick(&app, &sh);
         let Some(client) = sh.steam.get() else { continue };
         if callbacks.is_none() {
             callbacks = Some(lobby::register(client, &app));

@@ -1,47 +1,210 @@
-//! The tray icon and the menu panel hanging off it.
+//! The tray icon, the native settings menu and the panel hanging off the icon.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::menu::{Menu, MenuItem};
+use serde_json::{Value, json};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
+use tauri_plugin_autostart::ManagerExt;
 
-use crate::window;
+use crate::prefs::{self, Layout, Prefs};
+use crate::{Sh, Shared, window};
 
 const PANEL: (f64, f64) = (380.0, 600.0);
 /// When the panel last hid on blur. A tray click blurs it first, so that click must not reopen it.
 static PANEL_HID: Mutex<Option<Instant>> = Mutex::new(None);
 
-pub fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "menu", "Open menu", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+/// The native menu with all settings (right click on the tray icon or a cat) and when it is stale.
+#[derive(Default)]
+pub struct SettingsMenu {
+    stale: AtomicBool,
+    /// What the tray's menu was built from.
+    shown: Mutex<Vec<Entry>>,
+}
+
+impl SettingsMenu {
+    /// Something it shows may have changed.
+    pub fn touch(&self) {
+        self.stale.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Entry {
+    Item(String, String),
+    Check(String, String, bool),
+    Sub(String, Vec<Entry>),
+    Line,
+}
+
+/// Item id that sets a pref: `set:<key>:<json value>`.
+fn set_id(key: &str, value: &Value) -> String {
+    format!("set:{key}:{value}")
+}
+
+fn parse_set(id: &str) -> Option<(&str, Value)> {
+    let (key, value) = id.strip_prefix("set:")?.split_once(':')?;
+    Some((key, serde_json::from_str(value).ok()?))
+}
+
+/// `screens`: monitor names, the primary one first.
+fn entries(p: &Prefs, screens: &[String], autostart: bool) -> Vec<Entry> {
+    let item = |id: &str, label: &str| Entry::Item(id.into(), label.into());
+    // clicking sets the pref to the other value; `on` is what the label says, some prefs are the opposite
+    let check = |label: &str, key: &str, value: bool, on: bool| Entry::Check(set_id(key, &json!(!value)), label.into(), on);
+    let toggle = |label: &str, key: &str, value: bool| check(label, key, value, value);
+    // a value between the steps stays, with none checked
+    let choice = |key: &str, now: Value, options: Vec<(String, Value)>| -> Vec<Entry> {
+        options.into_iter().map(|(label, v)| Entry::Check(set_id(key, &v), label, v == now)).collect()
+    };
+    let sub = |label: &str, items| Entry::Sub(label.into(), items);
+
+    let mut out = vec![item("menu", "Open menu"), Entry::Line];
+    let sizes = [50, 75, 100, 125, 150, 200, 300, 400].map(|s| (format!("{s}%"), json!(f64::from(s) / 100.0)));
+    out.push(sub("Size", choice("catScale", json!(p.cat_scale), sizes.into())));
+    if screens.len() > 1 {
+        let now = p.monitor.as_ref().filter(|m| screens.contains(m)).unwrap_or(&screens[0]);
+        out.push(sub("Screen", choice("monitor", json!(now), screens.iter().map(|s| (s.clone(), json!(s))).collect())));
+    }
+    let every = [("Off", 0), ("Every 15 min", 15), ("Every 30 min", 30), ("Every hour", 60)];
+    let mut random = choice("randomOutfit", json!(p.random_outfit), every.map(|(l, v)| (l.into(), json!(v))).into());
+    random.extend([Entry::Line, toggle("Only favorites", "randomFavorites", p.random_favorites)]);
+    let layouts = [("Row", Layout::Row), ("Column", Layout::Column), ("Free", Layout::Free)];
+    let cats = [1, 2, 4, 8, 12, 16, 25, 50].map(|n| (n.to_string(), json!(n)));
+    out.extend([
+        toggle("Flip", "flip", p.flip),
+        toggle("Lock position", "lockPosition", p.lock_position),
+        toggle("Always solid", "alwaysSolid", p.always_solid),
+        check("Count mouse clicks", "ignoreMouse", p.ignore_mouse, !p.ignore_mouse),
+        Entry::Line,
+        toggle("Wear new items", "autoEquipDrops", p.auto_equip_drops),
+        sub("Random outfit", random),
+        Entry::Line,
+        sub("Layout", choice("catLayout", json!(p.cat_layout), layouts.map(|(l, v)| (l.into(), json!(v))).into())),
+        sub("Max cats", choice("maxCats", json!(p.max_cats), cats.into())),
+        toggle("Rejoin last lobby", "joinLastLobby", p.join_last_lobby),
+        check("Chat bubbles", "muteChats", p.mute_chats, !p.mute_chats),
+        toggle("Pats", "receivePats", p.receive_pats),
+        toggle("Others' new items", "multiplayerPopups", p.multiplayer_popups),
+        Entry::Line,
+        Entry::Check("autostart".into(), "Start with system".into(), autostart),
+        item("logs", "Show log file"),
+        item("quit", "Quit"),
+    ]);
+    out
+}
+
+fn build(app: &AppHandle, entries: &[Entry]) -> tauri::Result<Menu<Wry>> {
+    fn native(app: &AppHandle, e: &Entry) -> tauri::Result<Box<dyn IsMenuItem<Wry>>> {
+        Ok(match e {
+            Entry::Item(id, label) => Box::new(MenuItem::with_id(app, id, label, true, None::<&str>)?),
+            Entry::Check(id, label, on) => Box::new(CheckMenuItem::with_id(app, id, label, true, *on, None::<&str>)?),
+            Entry::Line => Box::new(PredefinedMenuItem::separator(app)?),
+            Entry::Sub(label, items) => {
+                let sub = Submenu::new(app, label, true)?;
+                for e in items {
+                    sub.append(&*native(app, e)?)?;
+                }
+                Box::new(sub)
+            }
+        })
+    }
+    let menu = Menu::new(app)?;
+    for e in entries {
+        menu.append(&*native(app, e)?)?;
+    }
+    Ok(menu)
+}
+
+fn current(app: &AppHandle, sh: &Shared) -> Vec<Entry> {
+    let primary = app.primary_monitor().ok().flatten().and_then(|m| m.name().cloned());
+    let mut screens: Vec<String> =
+        app.available_monitors().unwrap_or_default().iter().filter_map(|m| m.name().cloned()).collect();
+    screens.sort_by_key(|n| Some(n) != primary.as_ref());
+    entries(&sh.prefs.get().unwrap_or_default(), &screens, app.autolaunch().is_enabled().unwrap_or(false))
+}
+
+/// The menu's share of the main loop: a new tray menu when what it shows changed.
+pub fn tick(app: &AppHandle, sh: &Shared) {
+    if !sh.menu.stale.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let now = current(app, sh);
+    if *sh.menu.shown.lock().unwrap() == now {
+        return;
+    }
+    if let Some(tray) = app.tray_by_id("tray")
+        && let Ok(menu) = build(app, &now)
+        && tray.set_menu(Some(menu)).is_ok()
+    {
+        *sh.menu.shown.lock().unwrap() = now;
+    }
+}
+
+/// A click in the native menu, wherever it was opened.
+fn clicked(app: &AppHandle, id: &str) {
+    let sh = app.state::<Arc<Shared>>();
+    match id {
+        "menu" => {
+            let _ = show_menu(app, false);
+        }
+        "quit" => app.exit(0),
+        "logs" => {
+            let _ = crate::open_logs(app);
+        }
+        "autostart" => {
+            let auto = app.autolaunch();
+            let r = if auto.is_enabled().unwrap_or(false) { auto.disable() } else { auto.enable() };
+            if let Err(e) = r {
+                log::warn!("start with system: {e}");
+            }
+        }
+        _ => {
+            if let Some((key, value)) = parse_set(id) {
+                prefs::set(app, &sh, key, value);
+            }
+        }
+    }
+    // The system flips a check mark by itself, also where nothing changed (the chosen size again).
+    sh.menu.shown.lock().unwrap().clear();
+    sh.menu.touch();
+}
+
+pub fn tray(app: &AppHandle, sh: &Shared) -> tauri::Result<()> {
+    let now = current(app, sh);
     TrayIconBuilder::with_id("tray")
         // white cat lines on transparent; macOS recolors it to fit the menu bar
         .icon(tauri::include_image!("icons/tray.png"))
         .icon_as_template(true)
-        .menu(&Menu::with_items(app, &[&open, &quit])?)
+        .menu(&build(app, &now)?)
         // left click: the panel; right click: this menu
         .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, e| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+        .on_tray_icon_event(|tray, e| match e {
+            TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } => {
                 let _ = show_menu(tray.app_handle(), true);
             }
-        })
-        .on_menu_event(|app, e| match e.id.as_ref() {
-            "menu" => {
-                let _ = show_menu(app, false);
-            }
-            "quit" => app.exit(0),
+            // about to open: screens and autostart change without telling us
+            TrayIconEvent::Enter { .. } => tray.app_handle().state::<Arc<Shared>>().menu.touch(),
             _ => {}
         })
+        .on_menu_event(|app, e| clicked(app, e.id.as_ref()))
         .build(app)?;
+    *sh.menu.shown.lock().unwrap() = now;
     Ok(())
 }
 
 #[tauri::command]
 pub fn open_menu(app: AppHandle) -> Result<(), String> {
     show_menu(&app, false).map_err(|e| e.to_string())
+}
+
+/// Right click on a cat: the tray's menu, at the cursor.
+#[tauri::command]
+pub fn open_settings(app: AppHandle, state: Sh, window: WebviewWindow) -> Result<(), String> {
+    build(&app, &current(&app, &state)).and_then(|m| window.popup_menu(&m)).map_err(|e| e.to_string())
 }
 
 /// The menu is a panel hanging off the tray icon (above it when the tray is at the bottom,
@@ -66,6 +229,8 @@ fn show_menu(app: &AppHandle, toggle: bool) -> tauri::Result<()> {
                 if let WindowEvent::Focused(false) = e {
                     *PANEL_HID.lock().unwrap() = Some(Instant::now());
                     let _ = win.hide();
+                    // the pointer never leaves the tile it was on
+                    let _ = win.emit("try-on", ());
                 }
             });
             w
@@ -97,4 +262,35 @@ fn show_menu(app: &AppHandle, toggle: bool) -> tauri::Result<()> {
     }
     w.show()?;
     w.set_focus()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checked(entries: &[Entry], sub: &str) -> Vec<String> {
+        let items = entries.iter().find_map(|e| match e {
+            Entry::Sub(l, items) if l == sub => Some(items),
+            _ => None,
+        });
+        items.unwrap().iter().filter_map(|e| matches!(e, Entry::Check(_, _, true)).then(|| format!("{e:?}"))).collect()
+    }
+
+    #[test]
+    fn marks_follow_prefs() {
+        let p = Prefs { cat_scale: 1.25, max_cats: 7, mute_chats: true, ..Default::default() };
+        let e = entries(&p, &["A".into(), "B".into()], false);
+        assert_eq!(checked(&e, "Size"), [r#"Check("set:catScale:1.25", "125%", true)"#]);
+        assert!(checked(&e, "Max cats").is_empty()); // between the steps
+        assert_eq!(checked(&e, "Screen"), [r#"Check("set:monitor:\"A\"", "A", true)"#]);
+        assert_eq!(checked(&e, "Layout").len(), 1);
+        assert!(e.contains(&Entry::Check("set:muteChats:false".into(), "Chat bubbles".into(), false)));
+        assert!(!entries(&p, &["A".into()], false).iter().any(|e| matches!(e, Entry::Sub(l, _) if l == "Screen")));
+    }
+
+    #[test]
+    fn ids_read_back() {
+        assert_eq!(parse_set(&set_id("monitor", &json!("a:b \"c\""))), Some(("monitor", json!("a:b \"c\""))));
+        assert_eq!(parse_set("quit"), None);
+    }
 }

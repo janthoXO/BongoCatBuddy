@@ -106,6 +106,9 @@ fn start(app: &AppHandle, sh: &Arc<Shared>, p: &Prefs) {
     if sh.game_installed.load(Ordering::Relaxed) {
         let (app, sh) = (app.clone(), sh.clone());
         thread::spawn(move || {
+            if let Some(ids) = gameprefs::favorites() {
+                prefs::update(&app, &sh, |p| take_favorites(p, ids));
+            }
             if let Some(mut ids) = gameprefs::outfit() {
                 ids.sort();
                 ids.dedup();
@@ -121,6 +124,19 @@ fn start(app: &AppHandle, sh: &Arc<Shared>, p: &Prefs) {
             sh.player.touch();
         });
     }
+}
+
+/// Follows what was marked or unmarked in the game since we last looked. Ours never go to the game,
+/// and one unmarked here stays so.
+fn take_favorites(p: &mut Prefs, game: Vec<Def>) {
+    let seen = std::mem::take(&mut p.game_favorites);
+    p.favorites.retain(|id| game.contains(id) || !seen.contains(id));
+    for id in &game {
+        if !seen.contains(id) && !p.favorites.contains(id) {
+            p.favorites.push(*id);
+        }
+    }
+    p.game_favorites = game;
 }
 
 /// These items by slot, those that can be worn.
@@ -181,22 +197,24 @@ fn random_outfit(p: &Prefs, catalog: &[ItemDef], stacks: &[Stack], pick: impl Fn
     out
 }
 
-fn wear_random(app: &AppHandle, sh: &Shared) {
-    let Some(p) = sh.prefs.get() else { return };
-    let outfit = {
-        let (catalog, stacks) = sh.economy.items();
-        let (Some(catalog), Some(stacks)) = (catalog.as_ref(), stacks.as_ref()) else { return };
-        // std seeds every RandomState differently
-        random_outfit(&p, catalog, stacks, |n| RandomState::new().build_hasher().finish() as usize % n)
-    };
-    prefs::update(app, sh, |p| p.equipped = outfit);
+/// None until Steam gave us our items.
+fn roll(sh: &Shared) -> Option<Outfit> {
+    let p = sh.prefs.get()?;
+    let (catalog, stacks) = sh.economy.items();
+    // std seeds every RandomState differently
+    Some(random_outfit(&p, catalog.as_ref()?, stacks.as_ref()?, |n| RandomState::new().build_hasher().finish() as usize % n))
 }
 
-/// The dice button.
+fn wear_random(app: &AppHandle, sh: &Shared) {
+    if let Some(outfit) = roll(sh) {
+        prefs::update(app, sh, |p| p.equipped = outfit);
+    }
+}
+
+/// A random outfit for the dice button, not worn yet: pointing at it tries it on, a click wears it.
 #[tauri::command]
-pub async fn shuffle_outfit(app: AppHandle, state: Sh<'_>) -> Result<(), String> {
-    wear_random(&app, &state);
-    Ok(())
+pub async fn roll_outfit(state: Sh<'_>) -> Result<Outfit, String> {
+    roll(&state).ok_or_else(|| "Your items are not loaded yet".into())
 }
 
 #[cfg(test)]
@@ -232,6 +250,16 @@ mod tests {
         assert_eq!(random_outfit(&p, &catalog, &stacks, |n| n - 1), want);
         p.random_favorites = true; // none of them: stays
         assert_eq!(random_outfit(&p, &catalog, &stacks, |_| 0), p.equipped);
+    }
+
+    #[test]
+    fn favorites_follow_the_game() {
+        let mut p = Prefs { favorites: vec![1], ..Default::default() };
+        take_favorites(&mut p, vec![2, 3]);
+        assert_eq!(p.favorites, [1, 2, 3]);
+        p.favorites = vec![1, 3]; // 2 unmarked here
+        take_favorites(&mut p, vec![2, 4]); // 3 unmarked and 4 marked in the game
+        assert_eq!((p.favorites, p.game_favorites), (vec![1, 4], vec![2, 4]));
     }
 
     #[test]

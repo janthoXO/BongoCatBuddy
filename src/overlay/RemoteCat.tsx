@@ -241,7 +241,7 @@ export function RemoteCat({
       style={{ left: x, top: y, width: L.w, height: L.h }}
       onContextMenu={(e) => {
         e.preventDefault();
-        void invoke("open_menu").catch(() => {});
+        void invoke("open_settings").catch(() => {});
       }}
     >
       <div

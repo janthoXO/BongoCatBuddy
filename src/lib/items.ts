@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit, emitTo, listen } from "@tauri-apps/api/event";
 
 /** Raw item definition as Steam publishes it (see Rust `ItemDef`). */
 type RawDef = { id: number; name: string; kind: string; tags: string; name_color: string };
@@ -22,7 +22,6 @@ export type Item = {
   /** quality used by duplicate exchanges (cosmetics_quality / emote_quality) */
   craftQuality: Quality | null;
   craftGroup: "cosmetics" | "emote" | null;
-  event: string | null;
   color: string;
   qty: number;
 };
@@ -42,6 +41,20 @@ export const CRAFT_RECIPES: Record<"cosmetics" | "emote", Partial<Record<Quality
   emote: { common: 30, uncommon: 31, rare: 32, epic: 33 },
 };
 export const CRAFT_INPUT = 10;
+export type Recipe = { group: "cosmetics" | "emote"; quality: Quality };
+/** Spare copies (all but one of each item) that go into that recipe. */
+export const spares = (owned: Item[], { group, quality }: Recipe) =>
+  owned.filter((i) => i.craftGroup === group && i.craftQuality === quality).reduce((n, i) => n + i.qty - 1, 0);
+/** The first recipe we have enough spares for. */
+export function craftable(owned: Item[] | null): Recipe | null {
+  for (const group of ["cosmetics", "emote"] as const)
+    for (const quality of QUALITIES)
+      if (CRAFT_RECIPES[group][quality] && spares(owned ?? [], { group, quality }) >= CRAFT_INPUT) return { group, quality };
+  return null;
+}
+
+/** Id of the "wear none" tile, like the game's "none". */
+export const NONE = -1;
 
 export const CHEST_PRICE = 1000;
 export const CHEST_TOKEN = 98;
@@ -69,7 +82,6 @@ function toItem(d: RawDef, qty: number): Item {
     quality: (tags.quality ?? null) as Quality | null,
     craftQuality: cq,
     craftGroup: tags.cosmetics_quality ? "cosmetics" : tags.emote_quality ? "emote" : null,
-    event: tags.event ?? null,
     color: d.name_color ? `#${d.name_color}` : "#FFFFFF",
     qty,
   };
@@ -105,8 +117,11 @@ export function useItems() {
   }, [defs, owned]);
 }
 
+/** Tries `items` on, on our cat on the overlay, until called with none. Nothing is saved, other players don't see it. */
+export const tryOn = (...items: Item[]) => void emitTo("main", "try-on", items).catch(() => {});
+
 const FOCUS = "focus-item";
-/** Opens the menu on the Items tab with item `id` selected. The menu window may not exist yet, so the id also waits in localStorage. */
+/** Opens the menu on the Wardrobe tab with item `id` selected. The menu window may not exist yet, so the id also waits in localStorage. */
 export function showItem(id: number) {
   try {
     localStorage.setItem(FOCUS, String(id));

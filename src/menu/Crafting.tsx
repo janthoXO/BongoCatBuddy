@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { CRAFT_INPUT, CRAFT_RECIPES, useItems, type Item, type Quality } from "@/lib/items";
+import { CRAFT_INPUT, CRAFT_RECIPES, spares, useItems, type Item, type Quality, type Recipe } from "@/lib/items";
 import { cn } from "@/lib/utils";
 import { ItemIcon, QualityDot, qualityBadge, tint } from "./ItemIcon";
 
@@ -18,10 +18,11 @@ type Group = "cosmetics" | "emote";
 const GROUPS: Record<Group, string> = { cosmetics: "Cosmetics", emote: "Emotes" };
 const QUALITY_OPTIONS: Quality[] = ["common", "uncommon", "rare", "epic"];
 
-export function Crafting() {
+/** `start`: the recipe shown first. */
+export function Crafting({ start }: { start: Recipe }) {
   const { catalog, owned } = useItems();
-  const [group, setGroup] = useState<Group>("cosmetics");
-  const [quality, setQuality] = useState<Quality>("common");
+  const [group, setGroup] = useState<Group>(start.group);
+  const [quality, setQuality] = useState<Quality>(start.quality);
   const [slotted, setSlotted] = useState<Record<number, number>>({});
   const [running, setRunning] = useState(false);
   const [won, setWon] = useState<Item[]>([]);
@@ -76,10 +77,6 @@ export function Crafting() {
     }
   }
 
-  const dupes = (q: Quality) =>
-    (owned ?? [])
-      .filter((i) => i.craftGroup === group && i.craftQuality === q)
-      .reduce((s, i) => s + i.qty - 1, 0);
   // one icon per slotted item
   const units = candidates.flatMap((i) => Array<Item>(amount(i)).fill(i));
   const tabCls =
@@ -106,7 +103,7 @@ export function Crafting() {
         <Tabs value={quality} onValueChange={(v) => (setQuality(v as Quality), setSlotted({}))}>
           <TabsList className="group-data-horizontal/tabs:h-auto w-full gap-0.5 rounded-lg bg-muted p-0.5">
             {QUALITY_OPTIONS.map((q) => {
-              const n = dupes(q);
+              const n = spares(owned, { group, quality: q });
               return (
                 <TabsTrigger key={q} value={q} className={cn(tabCls, "gap-1 px-1 text-xs", n === 0 && "opacity-50")}>
                   <QualityDot quality={q} />

@@ -18,11 +18,11 @@ It is a lightweight Tauri app (Rust and the system web view), not a game engine.
 
 ## Features
 
-- **Desktop pet overlay.** A transparent, always-on-top cat that taps with every global key press and mouse click, in any app. Cats are ghosts: clicks go through them to the app below, and a hovered cat turns see-through, with only your own chest buttons clickable. Hold Option (macOS) or Alt (Windows) to make cats solid: the emote bar, chat and menu buttons appear, and you can drag them, pat them, right-click for the menu, scroll to resize them all, click your score to always show it or only on hover. Prefer that all the time? Turn on **Always solid** in Settings. Shift while dragging turns snapping off. Cat size, flip, screen choice and whether mouse clicks count are configurable.
-- **Tray menu.** Click the tray (menu bar) icon for a small panel with your items, crafting, lobbies and settings. It closes when you click elsewhere.
+- **Desktop pet overlay.** A transparent, always-on-top cat that taps with every global key press and mouse click, in any app. Cats are ghosts: clicks go through them to the app below, and a hovered cat turns see-through, with only your own chest buttons clickable. Hold Option (macOS) or Alt (Windows) to make cats solid: the emote bar, chat and menu buttons appear, and you can drag them, pat them, right-click for settings, scroll to resize them all, click your score to always show it or only on hover. Prefer that all the time? Turn on **Always solid** in the settings. Shift while dragging turns snapping off. Cat size, flip, screen choice and whether mouse clicks count are configurable.
+- **Tray menu.** Click the tray (menu bar) icon for a small panel with your items and lobbies. It closes when you click elsewhere. Right-click the icon (or a cat, with Option / Alt held) for all settings.
 - **Real Steam progress.** The app talks to Steam directly through the Steamworks API, so taps, score and stats count for your Steam account in the real game.
-- **Inventory, chests and crafting.** Browse your hats, skins, bongos and emotes with a live preview on your cat. When a cosmetic or emote chest is ready, it appears next to your score (1000 taps each). Craft new items from duplicates.
-- **Cosmetics and emotes.** Equip hats, skins and bongos (or wear no hat or no bongos), or let a random outfit change every 15, 30 or 60 minutes. Shuffle it any time with the dice button. Pick favorite emotes; they pop up in a small bar above your cat when you hover it with Option / Alt held. Click a rocket to fire it across the screen, drag a snowball onto another cat to throw it.
+- **Inventory, chests and crafting.** Browse your hats, skins, bongos and emotes and try them on: point at an item and your cat on the desktop wears it, click to keep it on, right-click to mark it as favorite (first in the list) or hide it. Favorites from the real game come along. When a cosmetic or emote chest is ready, it appears next to your score (1000 taps each). Craft new items from duplicates.
+- **Cosmetics and emotes.** Equip hats, skins and bongos (or wear no hat or no bongos), or let a random outfit change every 15, 30 or 60 minutes. Shuffle it any time with the dice button; point at it to see the outfit first. Pick favorite emotes; they pop up in a small bar above your cat when you hover it with Option / Alt held. Click a rocket to fire it across the screen, drag a snowball onto another cat to throw it.
 - **Multiplayer lobbies.** Join the game's Steam lobbies by code, join a random lobby, pick from the public list, or invite online Steam friends. A lobby holds up to 250 members. Other players' cats appear on your screen and yours on theirs, with a 💤 when someone is away. Drag one onto another (Option / Alt held) to swap their places. As host you can hide the lobby code.
 - **Social extras.** Pat other cats (with Option / Alt held), send chat bubbles, see what others get from chests, and gift a chest to another player for 1000 taps (with Option / Alt held).
 - **Light on memory.** The overlay window is only as big as the box around the cats, not the whole screen. In a dev build that is about 118 MB in total, against about 330 MB for a full-screen overlay. A side-by-side comparison with the game is planned in [#14](https://github.com/janthoXO/BongoCatBuddy/issues/14).
@@ -56,8 +56,8 @@ Download `BongoCatBuddy_<version>_x64-setup.exe` from Releases and run it. The i
 1. Start Steam.
 2. Launch BongoCatBuddy. The cat appears on your screen. Hold Option (macOS) or Alt (Windows) to grab it.
 3. Click the tray (menu bar) icon to open the menu. The menu button on a hovered cat (Option / Alt held) opens it too.
-4. The menu has Items, Craft, Lobby and Settings tabs.
-5. To play with others, open the **Lobby** tab and join by code, join random, or pick a public lobby.
+4. The menu has two tabs, Wardrobe and Social. Settings are in the tray icon's right-click menu.
+5. To play with others, open the **Social** tab and join by code, join random, or pick a public lobby.
 
 ## FAQ
 

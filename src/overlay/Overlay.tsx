@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } fro
 import { availableMonitors, getCurrentWindow, primaryMonitor } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 import { Heart, Menu, MessageCircle, PawPrint } from "lucide-react";
-import { useItems, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Item } from "@/lib/items";
+import { useItems, CHEST_TOKEN, EMOTE_CHEST_TOKEN, iconUrl, isCosmetic, NONE, QUALITY_COLORS, ROCKET, showItem, SNOWBALL, type Cosmetic, type Item } from "@/lib/items";
 import { ALT, CAT_SCALE, MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { useScore } from "@/lib/score";
 import Chest, { type Kind, type Opening, type Won } from "./Chest";
@@ -244,9 +244,19 @@ export default function Overlay() {
     const it = id === undefined ? undefined : catalog?.get(id);
     return it && it.qty > 0 ? it : undefined;
   };
-  const skin = owned(prefs.equipped.skin);
-  const hatItem = owned(prefs.equipped.hat);
-  const bongos = owned(prefs.equipped.bongos);
+  // the items pointed at in the menu: our cat wears them that long (see `tryOn`)
+  const [trying, setTrying] = useState<Item[]>([]);
+  useEffect(() => {
+    const un = listen<Item[] | null>("try-on", (e) => setTrying(e.payload ?? []));
+    return () => void un.then((f) => f());
+  }, []);
+  const worn = (slot: Cosmetic) => {
+    const it = trying.find((i) => i.slot === slot);
+    return !it ? owned(prefs.equipped[slot]) : it.id === NONE ? undefined : it;
+  };
+  const skin = worn("skin");
+  const hatItem = worn("hat");
+  const bongos = worn("bongos");
   // no emotes picked in the inventory: no emote bar
   const wheelItems = prefs.emotes
     .map((id) => owned(id))
@@ -830,7 +840,7 @@ export default function Overlay() {
             onPointerDown={prefs.lockPosition ? undefined : startDrag("me", myBase, L.w, L.h, myFig)}
             onContextMenu={(e) => {
               e.preventDefault();
-              openMenu();
+              void invoke("open_settings").catch(() => {});
             }}
           >
             <MyCat
@@ -852,6 +862,9 @@ export default function Overlay() {
           />
         ))}
 
+        {trying.filter((i) => !isCosmetic(i.slot)).map((i) => (
+          <EmoteParticle key={i.id} item={i} left={L.w / 2 - 32} top={headY - 72} still />
+        ))}
         {particles.map((p) => (
           <EmoteParticle key={p.k} item={p.item} left={L.w / 2 - 32} top={headY - 32} />
         ))}
