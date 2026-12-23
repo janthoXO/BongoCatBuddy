@@ -35,7 +35,7 @@ Version lives in `package.json`; `tauri.conf.json` reads it.
 - `menu.rs` - tray icon, native settings menu (`entries`, `clicked`) and menu panel (`show_menu`, `open_menu`, `PANEL_HID`).
 - `window.rs` - what overlay and menu panel share: `over_fullscreen` (macOS only, no-op elsewhere).
 - `opener/` - `open` a link or folder, `reveal` a file. One adapter per system.
-- `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (ignore mouse, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
+- `input/` - global input. `run` in `mod.rs` picks a source; every source only reports to `InputSink`, which holds the rules (taps, hover, Alt). One adapter per kind: `rdev.rs` = live events (Windows, macOS with Input Monitoring), `poll.rs` = macOS without it (polled counters), `cursor.rs` = fallback when rdev fails outside macOS (cursor only, polled every 100 ms).
 - `lobby.rs` - Steam lobbies, wired like the game so both clients see each other.
 - `inventory.rs` - blocking wrapper around ISteamInventory (not in steamworks crate).
 - `art.rs` - copies the default cat sprites out of the local game install. Item art comes from the item CDN, except bongo parts (`<Name>Left/LeftPunch/Right/RightPunch`, CDN 404s): `item_art` extracts those on first use into `<app data>/art/items/`.

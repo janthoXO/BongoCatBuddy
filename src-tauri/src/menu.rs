@@ -89,7 +89,6 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool, chests: [bool; 2]) ->
         toggle("Flip", "flip", p.flip),
         toggle("Lock position", "lockPosition", p.lock_position),
         toggle("Always solid", "alwaysSolid", p.always_solid),
-        check("Count mouse clicks", "ignoreMouse", p.ignore_mouse, !p.ignore_mouse),
         Entry::Line,
         toggle("Wear new items", "autoEquipDrops", p.auto_equip_drops),
         sub("Random outfit", random),

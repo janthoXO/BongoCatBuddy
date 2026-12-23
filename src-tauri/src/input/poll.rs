@@ -153,8 +153,8 @@ pub fn run(sink: &InputSink) -> ! {
             clicks[i] = count;
         }
 
-        sink.keys(pressed);
-        sink.clicks(clicked);
+        sink.taps(pressed);
+        sink.taps(clicked);
         if moved || flags != old_flags || pressed > 0 || clicked > 0 {
             last_input = now;
         }
