@@ -46,7 +46,7 @@ One module per feature. Only when a feature has several real implementations it 
 `src/`
 - `main.tsx` - routes by window label: `menu` -> `Menu`, else `Overlay`.
 - `overlay/` - `Overlay.tsx`, `RemoteCat.tsx`, `Chest.tsx`, `Effects.tsx` (rockets, snowballs). Transparent cat window.
-- `menu/` - `Menu.tsx`: `Header` (taps, chests, lobby) over two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Duplicates button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
+- `menu/` - `Menu.tsx`: two tabs, Wardrobe (`Inventory`) and Social (`Lobby`); `Crafting` covers the panel, opened by the Duplicates button (shown when 10 spares of a quality exist). Window `menu` is a tray panel (380x600, no decorations), see below.
 - `lib/` - `prefs.ts` (this window's copy of the prefs, `usePrefs`), `lobby.ts` (protocol, channels), `items.ts`, `score.ts` (our score, `useScore`).
 - `components/` - `CatFigure.tsx`, `EmoteParticle.tsx`, `ui/` (shadcn).
 

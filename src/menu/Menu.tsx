@@ -7,7 +7,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { onShowItem, type Recipe } from "@/lib/items";
 import { Crafting } from "./Crafting";
-import { Header } from "./Header";
 import { Inventory } from "./Inventory";
 import { Lobby } from "./Lobby";
 
@@ -47,24 +46,21 @@ export default function Menu() {
             <Crafting start={crafting} />
           </>
         ) : (
-          <>
-            <Header onSocial={() => setTab("social")} />
-            <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="min-h-0 flex-1 gap-3">
-              <TabsList className="w-full rounded-lg bg-muted p-0.5 group-data-horizontal/tabs:h-8">
-                {Object.entries(TABS).map(([v, label]) => (
-                  <TabsTrigger key={v} value={v} className="rounded-md text-sm after:hidden data-active:bg-card data-active:shadow-sm">
-                    {label}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              <TabsContent value="wardrobe" className="flex min-h-0 flex-col">
-                <Inventory focus={focus} onCraft={setCrafting} />
-              </TabsContent>
-              <TabsContent value="social" className="flex min-h-0 flex-col">
-                <Lobby />
-              </TabsContent>
-            </Tabs>
-          </>
+          <Tabs value={tab} onValueChange={(v) => setTab(String(v))} className="min-h-0 flex-1 gap-3">
+            <TabsList className="w-full rounded-lg bg-muted p-0.5 group-data-horizontal/tabs:h-8">
+              {Object.entries(TABS).map(([v, label]) => (
+                <TabsTrigger key={v} value={v} className="rounded-md text-sm after:hidden data-active:bg-card data-active:shadow-sm">
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <TabsContent value="wardrobe" className="flex min-h-0 flex-col">
+              <Inventory focus={focus} onCraft={setCrafting} />
+            </TabsContent>
+            <TabsContent value="social" className="flex min-h-0 flex-col">
+              <Lobby />
+            </TabsContent>
+          </Tabs>
         )}
         <Toaster />
       </main>

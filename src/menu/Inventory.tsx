@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { BanIcon, CheckIcon, CopyIcon, DicesIcon, EyeIcon, EyeOffIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
+import { BanIcon, CheckIcon, CopyIcon, DicesIcon, EyeIcon, EyeOffIcon, ListFilterIcon, PackageOpenIcon, SearchIcon, StarIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -12,10 +13,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { NONE, QUALITIES, QUALITY_COLORS, craftable, isCosmetic, tryOn, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
+import { NONE, QUALITIES, craftable, isCosmetic, tryOn, useItems, type Cosmetic, type Item, type Quality, type Recipe } from "@/lib/items";
 import { MAX_WHEEL_EMOTES, usePrefs } from "@/lib/prefs";
 import { cn } from "@/lib/utils";
-import { ItemIcon, tint } from "./ItemIcon";
+import { ItemIcon, QualityDot, tint } from "./ItemIcon";
 
 const CATEGORIES = {
   hat: "Hats",
@@ -144,30 +145,33 @@ export function Inventory({ focus, onCraft }: {
               aria-label="Search items"
             />
           </InputGroup>
-          <ToggleGroup
-            multiple
-            spacing={1}
-            value={qualities}
-            onValueChange={(v) => setQualities(v as Quality[])}
-            aria-label="Filter by quality"
-            className="rounded-lg bg-card p-1.5"
-          >
-            {QUALITIES.map((q) => (
-              <Tooltip key={q}>
-                <TooltipTrigger
-                  render={
-                    <ToggleGroupItem
-                      value={q}
-                      aria-label={q}
-                      className="size-5 min-w-5 rounded-full p-0 ring-offset-1 ring-offset-card hover:scale-110 aria-pressed:ring-2 aria-pressed:ring-primary"
-                      style={{ background: QUALITY_COLORS[q] }}
-                    />
-                  }
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  aria-label={`Filter by rarity${qualities.length ? `: ${qualities.join(", ")}` : ""}`}
+                  title="Rarity"
+                  className={cn("h-9 min-w-9 gap-1 rounded-lg bg-card px-2", qualities.length > 0 && "bg-accent")}
                 />
-                <TooltipContent className="capitalize">{q}</TooltipContent>
-              </Tooltip>
-            ))}
-          </ToggleGroup>
+              }
+            >
+              {qualities.length ? QUALITIES.filter((q) => qualities.includes(q)).map((q) => <QualityDot key={q} quality={q} />) : <ListFilterIcon />}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-auto">
+              {QUALITIES.map((q) => (
+                <DropdownMenuCheckboxItem
+                  key={q}
+                  checked={qualities.includes(q)}
+                  onCheckedChange={(on) => setQualities((s) => (on ? [...s, q] : s.filter((x) => x !== q)))}
+                  className="capitalize"
+                >
+                  <QualityDot quality={q} />
+                  {q}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Tooltip>
             <TooltipTrigger
               render={
