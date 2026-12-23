@@ -75,8 +75,10 @@ fn entries(p: &Prefs, screens: &[String], autostart: bool, chests: [bool; 2]) ->
     }
     out.extend([Entry::Line, toggle("Tray only", "trayOnly", p.tray_only)]);
     if p.tray_only {
-        let mut cat = choice("traySkin", json!(p.tray_skin), vec![("Default skin".into(), json!(false)), ("My skin".into(), json!(true))]);
-        cat.extend([Entry::Line, toggle("Hat", "trayHat", p.tray_hat), toggle("Bongos", "trayBongos", p.tray_bongos)]);
+        let mut cat = choice("traySkin", json!(p.tray_skin), vec![("Default icon".into(), json!(false)), ("My skin".into(), json!(true))]);
+        if p.tray_skin {
+            cat.extend([Entry::Line, toggle("Hat", "trayHat", p.tray_hat), toggle("Bongos", "trayBongos", p.tray_bongos)]);
+        }
         out.push(sub("Tray cat", cat));
     }
     let sizes = [50, 75, 100, 125, 150, 200, 300, 400].map(|s| (format!("{s}%"), json!(f64::from(s) / 100.0)));
@@ -338,6 +340,9 @@ mod tests {
         let p = Prefs { tray_only: true, tray_skin: true, tray_hat: true, ..Default::default() };
         let e = entries(&p, &[], false, [false; 2]);
         assert_eq!(checked(&e, "Tray cat"), [r#"Check("set:traySkin:true", "My skin", true)"#, r#"Check("set:trayHat:false", "Hat", true)"#]);
+        // the default icon wears nothing
+        let e = entries(&Prefs { tray_skin: false, ..p.clone() }, &[], false, [false; 2]);
+        assert_eq!(checked(&e, "Tray cat"), [r#"Check("set:traySkin:false", "Default icon", true)"#]);
         let sub = |e: &Entry| matches!(e, Entry::Sub(l, _) if l == "Tray cat");
         assert!(!entries(&Prefs { tray_only: false, ..p }, &[], false, [false; 2]).iter().any(sub));
     }

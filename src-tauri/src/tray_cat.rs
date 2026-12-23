@@ -1,5 +1,4 @@
-//! The tray icon in our own colors, for tray only: the game's cat or our skin, with our hat and
-//! bongos if wanted, drawn from the full art and shrunk to the menu bar. Not known yet or art
+//! The tray icon in our own colors, for tray only: our skin, with our hat and bongos if wanted, drawn from the full art and shrunk to the menu bar. Not known yet or art
 //! missing: the plain cat of `tray_only`.
 
 use std::fs;
@@ -31,7 +30,7 @@ const HEIGHT: usize = 36;
 /// The chest dot: radius, and the system blue the app uses.
 const DOT: (f64, [u8; 3]) = (5.0, [10, 132, 255]);
 
-/// Item names to draw; no skin = the game's own cat.
+/// Item names to draw; no skin worn = the game's own cat.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Look {
     skin: Option<String>,
@@ -103,7 +102,7 @@ impl TrayCat {
 /// None = the plain cat.
 fn wanted(sh: &Shared) -> Option<Look> {
     let p = sh.prefs.get()?;
-    if !(p.tray_skin || p.tray_hat || p.tray_bongos) {
+    if !p.tray_skin {
         return None;
     }
     let (catalog, stacks) = sh.economy.items();
@@ -113,7 +112,7 @@ fn wanted(sh: &Shared) -> Option<Look> {
         let def = catalog.iter().find(|d| d.id == id && inventory::count(stacks, id) > 0)?;
         Some(def.name.replace(' ', ""))
     };
-    Some(Look { skin: worn(p.tray_skin, "skin"), hat: worn(p.tray_hat, "hat"), bongos: worn(p.tray_bongos, "bongos") })
+    Some(Look { skin: worn(true, "skin"), hat: worn(p.tray_hat, "hat"), bongos: worn(p.tray_bongos, "bongos") })
 }
 
 fn load(app: &AppHandle, sh: &Shared, look: &Look) -> Result<Frames, String> {

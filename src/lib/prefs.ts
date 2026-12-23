@@ -16,8 +16,9 @@ export type Prefs = {
   flip: boolean;
   /** no overlay: the tray icon is the cat */
   trayOnly: boolean;
-  /** that cat wears our skin (else it is the default one), hat and bongos */
+  /** that cat is ours, in our skin; else the default icon */
   traySkin: boolean;
+  /** ... with our hat, our bongos */
   trayHat: boolean;
   trayBongos: boolean;
   /** score only on hover; clicking the score toggles it */
