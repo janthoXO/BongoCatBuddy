@@ -36,7 +36,7 @@ function categoryOf(i: Item): Category | null {
 /** First tile of hats and bongos: wear none. */
 const none = (slot: "hat" | "bongos"): Item => ({
   id: NONE, name: slot === "hat" ? "No hat" : "No bongos", slot, quality: null,
-  craftQuality: null, craftGroup: null, event: null, color: "", qty: 0,
+  craftQuality: null, craftGroup: null, color: "", qty: 0,
 });
 const noneFor = (c: Category) => (c === "hat" || c === "bongos" ? none(c) : null);
 
@@ -320,10 +320,7 @@ export function Inventory({ focus, onCraft }: {
                       </span>
                     )}
                   </TooltipTrigger>
-                  <TooltipContent>
-                    {i.name}
-                    {i.event && ` · ${i.event}`}
-                  </TooltipContent>
+                  <TooltipContent>{i.name}</TooltipContent>
                 </Tooltip>
               ))}
             </ContextMenuTrigger>

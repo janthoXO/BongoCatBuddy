@@ -35,7 +35,8 @@ export default function Menu() {
   }, []);
 
   return (
-    <TooltipProvider>
+    // timeout 0: each one waits, also right after another
+    <TooltipProvider delay={1000} timeout={0}>
       <main className="flex h-svh flex-col gap-3 overflow-hidden rounded-xl border bg-background p-3 text-foreground">
         {crafting ? (
           <>

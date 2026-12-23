@@ -22,7 +22,6 @@ export type Item = {
   /** quality used by duplicate exchanges (cosmetics_quality / emote_quality) */
   craftQuality: Quality | null;
   craftGroup: "cosmetics" | "emote" | null;
-  event: string | null;
   color: string;
   qty: number;
 };
@@ -83,7 +82,6 @@ function toItem(d: RawDef, qty: number): Item {
     quality: (tags.quality ?? null) as Quality | null,
     craftQuality: cq,
     craftGroup: tags.cosmetics_quality ? "cosmetics" : tags.emote_quality ? "emote" : null,
-    event: tags.event ?? null,
     color: d.name_color ? `#${d.name_color}` : "#FFFFFF",
     qty,
   };
