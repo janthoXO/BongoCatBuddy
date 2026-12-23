@@ -119,7 +119,7 @@ export const remoteLayout = (scale: number, bongos = false) => {
 };
 
 /**
- * Members in the player's order: the tracked ones (`order`, set by dragging in the Lobby tab)
+ * Members in the player's order: the tracked ones (`order`, set by dragging in the Social tab)
  * first, in that order, then everyone else by steam id. So a joining player squeezes in at their
  * place either way, which can push the last cat out of `maxCats`.
  */

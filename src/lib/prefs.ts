@@ -33,7 +33,7 @@ export type Prefs = {
   hideLobbyCode: boolean;
   /** "row"/"column": other players' cats line up beside / above-below ours and follow it; "free": each is dragged on its own */
   catLayout: "row" | "column" | "free";
-  /** at most this many other cats are shown, within MAX_CATS */
+  /** at most this many other cats are shown, 1 to 50 */
   maxCats: number;
   /** show what other players get from chests */
   multiplayerPopups: boolean;
@@ -50,7 +50,7 @@ export type Prefs = {
   myPos?: [number, number];
   /** free layout: other cats' boxes by steam id */
   catPos: Record<string, [number, number]>;
-  /** steam ids moved in the Lobby tab, in the player's order (see `ordered` in lobby.ts) */
+  /** steam ids moved in the Social tab, in the player's order (see `ordered` in lobby.ts) */
   catOrder: string[];
   /** worn item per slot; none = no hat / default skin / no bongos */
   equipped: Partial<Record<Cosmetic, number>>;
@@ -66,7 +66,6 @@ export type Prefs = {
 export const ALT = navigator.userAgent.includes("Mac") ? "⌥" : "Alt";
 export const CAT_SCALE = { min: 0.5, max: 4, step: 0.05 };
 export const MAX_WHEEL_EMOTES = 8;
-export const MAX_CATS = { min: 1, max: 50, step: 1 };
 
 let prefs: Prefs;
 const subs = new Set<() => void>();

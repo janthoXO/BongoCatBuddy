@@ -830,7 +830,7 @@ export default function Overlay() {
             onPointerDown={prefs.lockPosition ? undefined : startDrag("me", myBase, L.w, L.h, myFig)}
             onContextMenu={(e) => {
               e.preventDefault();
-              openMenu();
+              void invoke("open_settings").catch(() => {});
             }}
           >
             <MyCat

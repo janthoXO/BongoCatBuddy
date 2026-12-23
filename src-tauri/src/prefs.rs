@@ -182,6 +182,11 @@ pub fn update(app: &AppHandle, sh: &Shared, f: impl FnOnce(&mut Prefs)) {
     });
 }
 
+/// Sets one pref by its name in the file.
+pub fn set(app: &AppHandle, sh: &Shared, key: &str, value: Value) {
+    change(app, sh, None, |p| p.with(Patch::from_iter([(key.to_string(), value)])));
+}
+
 /// `from`: the window that asked, which shows the change already (see `usePrefs`).
 fn change(app: &AppHandle, sh: &Shared, from: Option<&str>, f: impl FnOnce(&Prefs) -> Prefs) {
     let patch = {
@@ -197,6 +202,7 @@ fn change(app: &AppHandle, sh: &Shared, from: Option<&str>, f: impl FnOnce(&Pref
         patch
     };
     sh.player.touch();
+    sh.menu.touch();
     let _ = app.emit("prefs", (from, patch));
 }
 
@@ -211,6 +217,7 @@ pub fn get_prefs(app: AppHandle, state: Sh, old: Option<Patch>) -> Prefs {
     save(&app, &p);
     *prefs = Some(p.clone());
     state.player.touch();
+    state.menu.touch();
     p
 }
 

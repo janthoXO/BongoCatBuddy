@@ -410,6 +410,7 @@ function Joined({ lobby, friends }: { lobby: LobbyState; friends: ReactNode }) {
         <div ref={list} className="flex flex-col gap-3">
           {shown.map(row)}
         </div>
+        {others.length > 1 && <p className="text-xs text-muted-foreground">Drag players to set the order of their cats, or one cat onto another to swap them.</p>}
       </Card>
       {friends}
     </>
