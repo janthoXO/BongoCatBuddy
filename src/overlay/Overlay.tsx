@@ -236,6 +236,12 @@ export default function Overlay() {
   const [squish, setSquish] = useState(false);
   const [typing, setTyping] = useState(false);
   const [speech, setSpeech] = useState<{ k: number; text: string } | null>(null);
+  // coming back from tray only: what happened meanwhile is old news
+  useEffect(() => {
+    if (prefs.trayOnly) return;
+    setQueue([]);
+    setFlash(null);
+  }, [prefs.trayOnly]);
   const seq = useRef(0);
   /** Says something in the score tag for a while. */
   const tell = (text: string) => setFlash({ k: ++seq.current, text });
@@ -771,6 +777,8 @@ export default function Overlay() {
   // padding; it grows up from there, over the hat when there is no room.
   const islandTop = 2 - PAD;
   const islandH = Math.max((occ.me?.y ?? TOP) - 4 - islandTop, 48);
+
+  if (prefs.trayOnly) return null; // the window is hidden
 
   return (
     <main className="relative h-svh w-svw overflow-hidden" onWheel={onWheel}>

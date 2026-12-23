@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { emit, emitTo, listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 
 /** Raw item definition as Steam publishes it (see Rust `ItemDef`). */
 type RawDef = { id: number; name: string; kind: string; tags: string; name_color: string };
@@ -120,27 +120,11 @@ export function useItems() {
 /** Tries `items` on, on our cat on the overlay, until called with none. Nothing is saved, other players don't see it. */
 export const tryOn = (...items: Item[]) => void emitTo("main", "try-on", items).catch(() => {});
 
-const FOCUS = "focus-item";
-/** Opens the menu on the Wardrobe tab with item `id` selected. The menu window may not exist yet, so the id also waits in localStorage. */
-export function showItem(id: number) {
-  try {
-    localStorage.setItem(FOCUS, String(id));
-  } catch {
-    // no storage (prefs wouldn't work either): nothing to focus
-  }
-  void emit(FOCUS, id).then(() => invoke("open_menu")).catch(() => {});
-}
+/** Opens the menu on the Wardrobe tab with item `id` marked. */
+export const showItem = (id: number) => void invoke("open_menu", { item: id }).catch(() => {});
 /** Calls `cb` with each item to show (see `showItem`): one waiting from before this window, then each new one. */
 export function onShowItem(cb: (id: number) => void) {
-  const take = () => {
-    try {
-      const v = localStorage.getItem(FOCUS);
-      localStorage.removeItem(FOCUS);
-      if (v) cb(Number(v));
-    } catch {
-      // ignore
-    }
-  };
+  const take = () => void invoke<number | null>("take_focus").then((id) => id !== null && cb(id)).catch(() => {});
   take();
-  return listen(FOCUS, take);
+  return listen("focus-item", take);
 }

@@ -25,6 +25,7 @@ pub struct Prefs {
     pub alt_used: bool,
     pub flip: bool,
     pub ignore_mouse: bool,
+    pub tray_only: bool,
     pub hide_counter: bool,
     pub auto_equip_drops: bool,
     pub random_outfit: u32,
@@ -72,6 +73,7 @@ impl Default for Prefs {
             alt_used: false,
             flip: false,
             ignore_mouse: false,
+            tray_only: false,
             hide_counter: false,
             auto_equip_drops: false,
             random_outfit: 0,
@@ -142,6 +144,10 @@ impl Store {
 
     pub fn ignore_mouse(&self) -> bool {
         self.0.lock().unwrap().as_ref().is_some_and(|p| p.ignore_mouse)
+    }
+
+    pub fn tray_only(&self) -> bool {
+        self.0.lock().unwrap().as_ref().is_some_and(|p| p.tray_only)
     }
 }
 

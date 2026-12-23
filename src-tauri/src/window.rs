@@ -1,4 +1,4 @@
-//! What the overlay and the menu panel share.
+//! What the overlay and the menu panel share, and showing a window without focus.
 
 use tauri::WebviewWindow;
 
@@ -34,3 +34,19 @@ pub fn over_fullscreen(w: &WebviewWindow) {
 
 #[cfg(not(target_os = "macos"))]
 pub fn over_fullscreen(_w: &WebviewWindow) {}
+
+/// Shows a window but leaves the keyboard with the app in use; `show` takes it on macOS.
+#[cfg(target_os = "macos")]
+pub fn show_quietly(w: &WebviewWindow) {
+    let win = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        if let Ok(p) = win.ns_window() {
+            unsafe { &*(p as *const objc2_app_kit::NSWindow) }.orderFrontRegardless();
+        }
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn show_quietly(w: &WebviewWindow) {
+    let _ = w.show();
+}

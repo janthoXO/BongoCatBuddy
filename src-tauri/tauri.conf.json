@@ -13,6 +13,8 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
+        "focus": false,
         "title": "BongoCatBuddy",
         "width": 800,
         "height": 600,
