@@ -10,7 +10,7 @@ use steamworks::{CallbackHandle, Client, UserStatsStored};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::inventory::{self, Def, ItemDef, Stack};
-use crate::{Sh, Shared, lobby, menu, offline, player, prefs};
+use crate::{Sh, Shared, lobby, menu, offline, pawpass, player, prefs};
 
 /// Same cap the game uses before an i32 stat would overflow.
 const MAX_STAT: i32 = 2_147_483_646;
@@ -24,6 +24,8 @@ const LOAD_RETRY: Duration = Duration::from_secs(40);
 const DROP_EVERY: Duration = Duration::from_secs(60);
 const PROMO_EVERY: Duration = Duration::from_secs(900);
 const MANUAL_TOKEN_EVERY: Duration = Duration::from_secs(420);
+/// A PawPass reward that Steam refused is tried again after this.
+const CLAIM_RETRY: Duration = Duration::from_secs(60);
 const DROP_GENERATOR: Def = 10;
 const CHEST_TOKEN: Def = 98;
 const EMOTE_CHEST_TOKEN: Def = 90;
@@ -494,6 +496,7 @@ pub struct Ticker {
     last_drop: Option<Instant>,
     last_promo: Option<Instant>,
     last_manual: Option<Instant>,
+    last_claim: Option<Instant>,
 }
 
 impl Ticker {
@@ -507,6 +510,7 @@ impl Ticker {
             last_drop: None,
             last_promo: None,
             last_manual: None,
+            last_claim: None,
         }
     }
 
@@ -545,6 +549,14 @@ impl Ticker {
             if self.pass_pending > 0 {
                 let active = self.pass_active.get_or_insert(game.active);
                 game.add_taps(client, stacks, active, std::mem::take(&mut self.pass_pending));
+                if online && due(self.last_claim, CLAIM_RETRY) {
+                    let claims = game.claims(client, stacks);
+                    if !claims.is_empty() {
+                        self.last_claim = Some(Instant::now());
+                        let (app, sh) = (app.clone(), sh.clone());
+                        thread::spawn(move || claim(&app, &sh, claims));
+                    }
+                }
             }
             if self.last_store.elapsed() >= STORE_EVERY
                 && let Some(n) = game.total_items(stacks)
@@ -615,6 +627,27 @@ impl Ticker {
         if inventory::count(&stacks, MANUAL_TOKEN) == 0 && due(self.last_manual, MANUAL_TOKEN_EVERY) {
             self.last_manual = Some(Instant::now());
             background(app, sh, || inventory::add_promos(&[ACHIEVEMENT_TOKEN, MANUAL_TOKEN]));
+        }
+    }
+}
+
+/// Claims PawPass rewards one by one, up to the first that fails.
+fn claim(app: &AppHandle, sh: &Shared, claims: Vec<pawpass::Claim>) {
+    for (recipe, defs) in claims {
+        let done = locked(sh, || {
+            let stacks = sh.economy.stacks.lock().unwrap().clone().unwrap_or_default();
+            let mut inputs = Vec::new();
+            for def in defs {
+                // gone = an earlier run still going has claimed it
+                let Some(i) = inventory::pick(&stacks, def, 1) else { return Ok(()) };
+                inputs.extend(i);
+            }
+            let result = inventory::exchange(recipe, &inputs);
+            exchanged(app, sh, &inputs, &result);
+            result.map(|_| log::info!("PawPass reward claimed: exchange {recipe}"))
+        });
+        if done.is_err() {
+            return;
         }
     }
 }
