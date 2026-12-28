@@ -154,7 +154,7 @@ fn decode(bytes: &[u8]) -> Result<Sprite, String> {
         .collect())
 }
 
-/// Stacks the layers like the game's scene, cuts off what no frame uses and shrinks the rest.
+/// Stacks the layers like `CatFigure.tsx`, cuts off what no frame uses and shrinks the rest.
 fn draw(body: &[Sprite; 4], hat: Option<&Sprite>, bongos: Option<&[Sprite; 4]>) -> Frames {
     let (w, h) = CANVAS;
     let frames = [(false, false), (true, false), (false, true)].map(|(l, r)| {
@@ -168,11 +168,11 @@ fn draw(body: &[Sprite; 4], hat: Option<&Sprite>, bongos: Option<&[Sprite; 4]>) 
         let drum = |i: usize| bongos.map(|b| &b[i]);
         put(drum(1).filter(|_| l), BONGOS);
         put(Some(&body[usize::from(l)]), BODY);
+        put(hat, HAT);
         put(Some(&body[2]).filter(|_| !r), BODY);
         put(drum(0).filter(|_| !l), BONGOS);
         put(drum(if r { 3 } else { 2 }), BONGOS);
         put(Some(&body[3]).filter(|_| r), BODY);
-        put(hat, HAT);
         out
     });
     // the same cut for all, so the cat doesn't jump when it taps
@@ -237,9 +237,11 @@ mod tests {
         let px = |i: &Image, x: u32, y: u32| <[u8; 4]>::try_from(&i.rgba()[((y * i.width() + x) * 4) as usize..][..4]).unwrap();
         assert!(f.iter().all(|i| (i.width(), i.height()) == (36, 36)));
         assert_eq!([0, 1, 2].map(|i| (px(&f[i], 5, 5)[3], px(&f[i], 5, 30)[3])), [(255, 0), (0, 255), (255, 0)]);
-        // a hat lies over the cat; the dot over everything
+        // a hat lies over the body but under the right paw, up or down; the dot over everything
         let hat = draw(&body, Some(&boxed(green, (0, 70, 60))), None);
         assert_eq!((px(&hat[0], 12, 5), px(&f[0], 12, 5)), ([0, 255, 0, 255], [255, 0, 0, 255]));
+        let hat = draw(&body, Some(&boxed(green, (100, 190, 40))), None);
+        assert_eq!([0, 2].map(|i| px(&hat[i], 25, 25)), [[255, 0, 0, 255]; 2]);
         assert_eq!(px(&with_dot(&f[0]), 31, 5), [10, 132, 255, 255]);
     }
 }
