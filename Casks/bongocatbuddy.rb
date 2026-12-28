@@ -1,7 +1,7 @@
 # Updated by .github/workflows/release.yml on every release.
 cask "bongocatbuddy" do
-  version "0.0.23"
-  sha256 "1f860864e01504bd12d2d29b168b6c4547eb969fe335dca7622eb37e1644e2f6"
+  version "0.0.24"
+  sha256 "059ee91abccaad22ec452fd5d95d7a69d930fbe0d14a51e3516c4514f4fe8c21"
 
   url "https://github.com/janthoXO/BongoCatBuddy/releases/download/v#{version}/BongoCatBuddy_#{version}_aarch64.dmg"
   name "BongoCatBuddy"
