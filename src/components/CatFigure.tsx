@@ -126,17 +126,17 @@ export function CatFigure({ unit, skin, hat, bongos, left = false, right = false
   const body = (part: string) => ok(skin && artUrl(skin, part)) ?? base[`cat${part}` as Part];
   const drum = (part: string) => (bongos && drumArt?.id === bongos.id ? ok(drumArt.urls[part]) : undefined);
 
-  // Draw order like the game's scene. All variants stay mounted so taps don't flicker.
+  // Draw order: the hat lies on the body but under the right paw and what it holds. All variants stay mounted so taps don't flicker.
   const layers = [
     { k: "bongosLeftPunch", url: drum("LeftPunch"), at: BONGOS, show: left },
     { k: "catLeft", url: body("Left"), at: BODY, show: !left },
     { k: "catLeftPunch", url: body("LeftPunch"), at: BODY, show: left },
+    { k: "hat", url: ok(hat && artUrl(hat)), at: HAT, show: true },
     { k: "catRight", url: body("Right"), at: BODY, show: !right },
     { k: "bongosLeft", url: drum("Left"), at: BONGOS, show: !left },
     { k: "bongosRight", url: drum("Right"), at: BONGOS, show: !right },
     { k: "bongosRightPunch", url: drum("RightPunch"), at: BONGOS, show: right },
     { k: "catRightPunch", url: body("RightPunch"), at: BODY, show: right },
-    { k: "hat", url: ok(hat && artUrl(hat)), at: HAT, show: true },
   ];
 
   // other art: other clickable pixels

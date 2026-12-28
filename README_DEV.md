@@ -69,7 +69,7 @@ Chests: `open_chest` or a gift (channel 4) opens them in `economy.rs`, which als
 
 ## Cat figure
 
-`CatFigure.tsx`, layout from the game's scene (`BobTransform`): 128-unit squares, body at (-6, 10), hat (10, 45), bongos (-16, -31). Draw order like the game: bongos left punch, body, right paw, bongos left, bongos right (punch), right paw punch, hat. Box 144 x 155 units, `BONGOS_H` (36) taller with bongos (`figureH`). Rows line cats up by their feet without bongos, so bodies stay level and bongos hang below. Score row / name tag sit `ART_END` (14) units above the box bottom either way.
+`CatFigure.tsx`, layout from the game's scene (`BobTransform`): 128-unit squares, body at (-6, 10), hat (10, 45), bongos (-16, -31). Draw order: bongos left punch, body, hat, right paw, bongos left, bongos right (punch), right paw punch. The hat is under the right paw, so what a skin holds there stays visible. Box 144 x 155 units, `BONGOS_H` (36) taller with bongos (`figureH`). Rows line cats up by their feet without bongos, so bodies stay level and bongos hang below. Score row / name tag sit `ART_END` (14) units above the box bottom either way.
 
 Inventory: one slot each for hat, skin, bongos (`COSMETICS` in `items.ts`). Hats and bongos start with a "None" tile (id -1, not equipped = key missing in `equipped`). Skins have none: no skin = default cat.
 
